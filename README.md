@@ -93,6 +93,7 @@ EXIT_CODE=0
 | `docs/checks/migration.log` | `upgrade head` → `downgrade base` → `upgrade head`，含建出的表/视图/索引与视图定义 |
 | `docs/checks/schema.json` | 同一轮的机器可读自省结果（表、视图、索引、视图列类型） |
 | `docs/checks/negative_control.log` | 三处关键定义改错后的对照结果，证明验收不是空跑 |
+| `docs/checks/clean-clone-verify.log` | 从 GitHub 干净克隆后 `pip install` → `alembic upgrade/downgrade/upgrade` → `pytest` → 反向对照 的整段原始输出 |
 
 `migration.log` 里能看到：
 

@@ -1,8 +1,8 @@
 command: python -m pytest -v --tb=short tests
 cwd: <repo root>
-started (UTC): 2026-11-28T05:21:54+00:00
+started (UTC): 2026-11-28T05:31:39+00:00
 python: 3.11.9 on Windows-10-10.0.26300-SP0
-schema: acad_1868_v8
+schema: acad_1868_v9
 
 ----- stdout -----
 ============================= test session starts =============================
@@ -44,7 +44,7 @@ tests/test_renewal_reset.py::test_rule_quota_change_reflects_live_but_entries_un
 tests/test_renewal_reset.py::test_rule_inactive_falls_back_to_previous_active PASSED [ 96%]
 tests/test_renewal_reset.py::test_membership_deleted_but_entries_kept PASSED [100%]
 
-============================= 29 passed in 25.26s =============================
+============================= 29 passed in 22.40s =============================
 
 ----- stderr -----
 

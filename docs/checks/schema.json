@@ -1,5 +1,5 @@
 {
-  "schema": "acad_1868_chk8",
+  "schema": "acad_1868_chk9",
   "pass1": {
     "tables": [
       "acad_entitlement_entry",
@@ -13,43 +13,43 @@
     "indexes": [
       {
         "name": "acad_entitlement_entry_idempotency_key_key",
-        "definition": "CREATE UNIQUE INDEX acad_entitlement_entry_idempotency_key_key ON acad_1868_chk8.acad_entitlement_entry USING btree (idempotency_key)"
+        "definition": "CREATE UNIQUE INDEX acad_entitlement_entry_idempotency_key_key ON acad_1868_chk9.acad_entitlement_entry USING btree (idempotency_key)"
       },
       {
         "name": "alembic_version_pkc",
-        "definition": "CREATE UNIQUE INDEX alembic_version_pkc ON acad_1868_chk8.alembic_version USING btree (version_num)"
+        "definition": "CREATE UNIQUE INDEX alembic_version_pkc ON acad_1868_chk9.alembic_version USING btree (version_num)"
       },
       {
         "name": "ix_acad_entitlement_entry_membership_id",
-        "definition": "CREATE INDEX ix_acad_entitlement_entry_membership_id ON acad_1868_chk8.acad_entitlement_entry USING btree (membership_id)"
+        "definition": "CREATE INDEX ix_acad_entitlement_entry_membership_id ON acad_1868_chk9.acad_entitlement_entry USING btree (membership_id)"
       },
       {
         "name": "ix_acad_entitlement_entry_org_created_at",
-        "definition": "CREATE INDEX ix_acad_entitlement_entry_org_created_at ON acad_1868_chk8.acad_entitlement_entry USING btree (org_id, created_at)"
+        "definition": "CREATE INDEX ix_acad_entitlement_entry_org_created_at ON acad_1868_chk9.acad_entitlement_entry USING btree (org_id, created_at)"
       },
       {
         "name": "ix_acad_entitlement_rule_org_level",
-        "definition": "CREATE INDEX ix_acad_entitlement_rule_org_level ON acad_1868_chk8.acad_entitlement_rule USING btree (org_id, membership_level)"
+        "definition": "CREATE INDEX ix_acad_entitlement_rule_org_level ON acad_1868_chk9.acad_entitlement_rule USING btree (org_id, membership_level)"
       },
       {
         "name": "ix_crm_membership_stub_org_company",
-        "definition": "CREATE INDEX ix_crm_membership_stub_org_company ON acad_1868_chk8.crm_membership_stub USING btree (org_id, company_id)"
+        "definition": "CREATE INDEX ix_crm_membership_stub_org_company ON acad_1868_chk9.crm_membership_stub USING btree (org_id, company_id)"
       },
       {
         "name": "pk_acad_entitlement_entry",
-        "definition": "CREATE UNIQUE INDEX pk_acad_entitlement_entry ON acad_1868_chk8.acad_entitlement_entry USING btree (id)"
+        "definition": "CREATE UNIQUE INDEX pk_acad_entitlement_entry ON acad_1868_chk9.acad_entitlement_entry USING btree (id)"
       },
       {
         "name": "pk_acad_entitlement_rule",
-        "definition": "CREATE UNIQUE INDEX pk_acad_entitlement_rule ON acad_1868_chk8.acad_entitlement_rule USING btree (id)"
+        "definition": "CREATE UNIQUE INDEX pk_acad_entitlement_rule ON acad_1868_chk9.acad_entitlement_rule USING btree (id)"
       },
       {
         "name": "pk_crm_membership_stub",
-        "definition": "CREATE UNIQUE INDEX pk_crm_membership_stub ON acad_1868_chk8.crm_membership_stub USING btree (id)"
+        "definition": "CREATE UNIQUE INDEX pk_crm_membership_stub ON acad_1868_chk9.crm_membership_stub USING btree (id)"
       },
       {
         "name": "uq_acad_rule_active",
-        "definition": "CREATE UNIQUE INDEX uq_acad_rule_active ON acad_1868_chk8.acad_entitlement_rule USING btree (org_id, membership_level) WHERE ((status)::text = 'active'::text)"
+        "definition": "CREATE UNIQUE INDEX uq_acad_rule_active ON acad_1868_chk9.acad_entitlement_rule USING btree (org_id, membership_level) WHERE ((status)::text = 'active'::text)"
       }
     ],
     "view_columns": [
@@ -86,7 +86,7 @@
         "type": "integer"
       }
     ],
-    "view_definition": " WITH membership_base AS (\n         SELECT s.org_id,\n            s.id AS membership_id,\n            s.company_id,\n            s.membership_level,\n            s.term_start\n           FROM acad_1868_chk8.crm_membership_stub s\n          WHERE s.deleted_at IS NULL\n        ), entry_totals AS (\n         SELECT e.org_id,\n            e.membership_id,\n            sum(e.delta)::integer AS delta_sum\n           FROM acad_1868_chk8.acad_entitlement_entry e\n          WHERE e.deleted_at IS NULL\n          GROUP BY e.org_id, e.membership_id\n        ), orphan_base AS (\n         SELECT DISTINCT e.org_id,\n            e.membership_id,\n            e.company_id,\n            NULL::character varying(64) AS membership_level,\n            NULL::date AS term_start\n           FROM acad_1868_chk8.acad_entitlement_entry e\n          WHERE e.deleted_at IS NULL AND NOT (EXISTS ( SELECT 1\n                   FROM membership_base b_1\n                  WHERE b_1.org_id = e.org_id AND b_1.membership_id = e.membership_id))\n        )\n SELECT b.org_id,\n    b.membership_id,\n    b.company_id,\n    b.membership_level,\n    r.rule_id,\n    COALESCE(r.courses_per_term::integer, 0) AS quota,\n    COALESCE(- et.delta_sum, 0) AS used,\n    COALESCE(r.courses_per_term::integer, 0) - COALESCE(- et.delta_sum, 0) AS remaining\n   FROM ( SELECT membership_base.org_id,\n            membership_base.membership_id,\n            membership_base.company_id,\n            membership_base.membership_level,\n            membership_base.term_start\n           FROM membership_base\n        UNION ALL\n         SELECT orphan_base.org_id,\n            orphan_base.membership_id,\n            orphan_base.company_id,\n            NULL::character varying(64) AS \"varchar\",\n            NULL::date AS date\n           FROM orphan_base) b\n     LEFT JOIN LATERAL ( SELECT r_1.id AS rule_id,\n            r_1.courses_per_term\n           FROM acad_1868_chk8.acad_entitlement_rule r_1\n          WHERE r_1.org_id = b.org_id AND r_1.membership_level::text = b.membership_level::text AND r_1.deleted_at IS NULL\n          ORDER BY (\n                CASE\n                    WHEN b.term_start IS NOT NULL AND r_1.effective_from::date <= b.term_start THEN 0\n                    ELSE 1\n                END), (\n                CASE\n                    WHEN r_1.status::text = 'active'::text THEN 0\n                    ELSE 1\n                END), r_1.effective_from DESC, r_1.created_at DESC\n         LIMIT 1) r ON true\n     LEFT JOIN entry_totals et ON et.org_id = b.org_id AND et.membership_id = b.membership_id;"
+    "view_definition": " WITH membership_base AS (\n         SELECT s.org_id,\n            s.id AS membership_id,\n            s.company_id,\n            s.membership_level,\n            s.term_start\n           FROM acad_1868_chk9.crm_membership_stub s\n          WHERE s.deleted_at IS NULL\n        ), entry_totals AS (\n         SELECT e.org_id,\n            e.membership_id,\n            sum(e.delta)::integer AS delta_sum\n           FROM acad_1868_chk9.acad_entitlement_entry e\n          WHERE e.deleted_at IS NULL\n          GROUP BY e.org_id, e.membership_id\n        ), orphan_base AS (\n         SELECT DISTINCT e.org_id,\n            e.membership_id,\n            e.company_id,\n            NULL::character varying(64) AS membership_level,\n            NULL::date AS term_start\n           FROM acad_1868_chk9.acad_entitlement_entry e\n          WHERE e.deleted_at IS NULL AND NOT (EXISTS ( SELECT 1\n                   FROM membership_base b_1\n                  WHERE b_1.org_id = e.org_id AND b_1.membership_id = e.membership_id))\n        )\n SELECT b.org_id,\n    b.membership_id,\n    b.company_id,\n    b.membership_level,\n    r.rule_id,\n    COALESCE(r.courses_per_term::integer, 0) AS quota,\n    COALESCE(- et.delta_sum, 0) AS used,\n    COALESCE(r.courses_per_term::integer, 0) - COALESCE(- et.delta_sum, 0) AS remaining\n   FROM ( SELECT membership_base.org_id,\n            membership_base.membership_id,\n            membership_base.company_id,\n            membership_base.membership_level,\n            membership_base.term_start\n           FROM membership_base\n        UNION ALL\n         SELECT orphan_base.org_id,\n            orphan_base.membership_id,\n            orphan_base.company_id,\n            NULL::character varying(64) AS \"varchar\",\n            NULL::date AS date\n           FROM orphan_base) b\n     LEFT JOIN LATERAL ( SELECT r_1.id AS rule_id,\n            r_1.courses_per_term\n           FROM acad_1868_chk9.acad_entitlement_rule r_1\n          WHERE r_1.org_id = b.org_id AND r_1.membership_level::text = b.membership_level::text AND r_1.deleted_at IS NULL\n          ORDER BY (\n                CASE\n                    WHEN b.term_start IS NOT NULL AND r_1.effective_from::date <= b.term_start THEN 0\n                    ELSE 1\n                END), (\n                CASE\n                    WHEN r_1.status::text = 'active'::text THEN 0\n                    ELSE 1\n                END), r_1.effective_from DESC, r_1.created_at DESC\n         LIMIT 1) r ON true\n     LEFT JOIN entry_totals et ON et.org_id = b.org_id AND et.membership_id = b.membership_id;"
   },
   "after_downgrade": {
     "tables": [
@@ -96,7 +96,7 @@
     "indexes": [
       {
         "name": "alembic_version_pkc",
-        "definition": "CREATE UNIQUE INDEX alembic_version_pkc ON acad_1868_chk8.alembic_version USING btree (version_num)"
+        "definition": "CREATE UNIQUE INDEX alembic_version_pkc ON acad_1868_chk9.alembic_version USING btree (version_num)"
       }
     ],
     "view_columns": [],

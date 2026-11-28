@@ -1,4 +1,4 @@
-scratch schema: acad_1868_neg8 (created and dropped by this script)
+scratch schema: acad_1868_neg9 (created and dropped by this script)
 
 == AC1: 3 debits + 1 refund ==
 correct view (used = -SUM(delta)): quota=10 used=2 remaining=8

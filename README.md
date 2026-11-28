@@ -17,7 +17,8 @@
 | `tests/test_idempotency.py` | 验收 2：重复 `idempotency_key` 插入失败 |
 | `tests/test_active_rule_unique.py` | 验收 3：同 org 同等级第二条 active 规则失败 |
 | `tests/test_renewal_reset.py` | 续约：新会籍新算、旧会籍流水保留 |
-| `tests/test_schema_name_guard.py` | schema 名只接受小写字母/数字/下划线，注入式取值一律 `ValueError` |
+| `tests/test_schema_name_guard.py` | schema 名只接受小写字母/数字/下划线，畸形取值一律 `ValueError` |
+| `tests/test_quota_race.py` | 并发扣减：两个会话同时扣，只有一个落库（写前 `SELECT ... FOR UPDATE` 锁会籍行） |
 | `scripts/run_checks.py` | 迁移 up/down/up 与 schema 自省，产出 `docs/checks/migration.log` |
 | `scripts/run_tests.py` | 跑 pytest 并把原始输出与退出码写进 `docs/checks/pytest.log` |
 | `scripts/negative_control.py` | 反向对照：把四处关键定义改错，证明三条验收真的会变红 |
@@ -110,12 +111,12 @@ python scripts/run_tests.py               # 等价于 python -m pytest -v tests�
 实测输出：
 
 ```text
-collected 41 items
-... 41 passed in 24.14s
+collected 43 items
+... 43 passed in 24.49s
 EXIT_CODE=0
 ```
 
-## 4. 口径（六处最容易写错的地方）
+## 4. 口径（七处最容易写错的地方）
 
 1. `used = 扣减合计 − 退回合计 = -SUM(delta)`，**不是** `SUM(ABS(delta))`。写成绝对值时 3 扣 1 退会得到 `used=4`、`remaining=6`，
    正确值是 `used=2`、`remaining=8`（见 `docs/checks/negative_control.log`）。
@@ -132,7 +133,11 @@ EXIT_CODE=0
    范围外的报名**根本不写流水**（另行计费）。视图只按 `delta` 求和，不再按课程类别过滤——否则同一会籍
    插 3 扣 1 退、其中一条类别不在规则列表里时，`remaining` 就不等于 `quota - 2`，验收会挂。
    规则改类别只影响之后的写入，不改历史（有用例）。
-6. `quota` 取**该会籍期开始时已生效的那一版规则**（`term_start` 之前 effective 的最新一条），不是永远取现在 active 的那条：
+6. 门数下限用**行锁**兜并发：`record_entry()` 在扣减前先 `SELECT 1 FROM crm_membership_stub ... FOR UPDATE`
+   锁住该会籍，再读余额、再写。只做「读余额→判断→写」在并发下会双双通过（都读到 used=0），
+   两个会话各扣一条就把门数扣穿了；加锁之后第二个写入方要等第一个提交，再读到的 already 是 1。
+   用例 `tests/test_quota_race.py` 用两个线程复现：一个 `committed`，另一个 `QuotaExceededError`，余额停在 `1/1/0`。
+7. `quota` 取**该会籍期开始时已生效的那一版规则**（`term_start` 之前 effective 的最新一条），不是永远取现在 active 的那条：
    规则改门数或换版不会改已开始会籍期的额度；会籍没有 `term_start` 时退回取当前 active 规则。
 
 `remaining` 不会小于 0：写流水前 `record_entry()` 先读一次余额，扣到负数就直接抛

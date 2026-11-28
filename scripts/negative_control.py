@@ -26,7 +26,11 @@ from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
 from sqlalchemy import create_engine, text  # noqa: E402
 
-SCHEMA = os.environ.get('ACAD_NEG_SCHEMA', 'acad_1868_neg')
+from models.ident import schema_name  # noqa: E402
+
+SCHEMA = schema_name(
+    os.environ.get('ACAD_NEG_SCHEMA'), default='acad_1868_neg', variable='ACAD_NEG_SCHEMA'
+)
 CHECKS = ROOT / 'docs' / 'checks'
 ORG = uuid.UUID('11111111-1111-1111-1111-111111111111')
 MEMBERSHIP = uuid.UUID('22222222-2222-2222-2222-222222222222')

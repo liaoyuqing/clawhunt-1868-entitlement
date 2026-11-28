@@ -15,6 +15,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from models.base import Base  # noqa: E402
+from models.ident import schema_name  # noqa: E402
 import models  # noqa: E402,F401  （import 触发模型注册）
 
 config = context.config
@@ -32,8 +33,8 @@ def _database_url() -> str:
 
 
 def _schema() -> str | None:
-    schema = os.environ.get("ACAD_DB_SCHEMA", "").strip()
-    return schema or None
+    """ACAD_DB_SCHEMA, validated before it reaches DDL or search_path."""
+    return schema_name(os.environ.get("ACAD_DB_SCHEMA"), variable="ACAD_DB_SCHEMA")
 
 
 def run_migrations_offline() -> None:

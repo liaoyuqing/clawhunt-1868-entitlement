@@ -1,8 +1,8 @@
 command: python -m pytest -v --tb=short tests
 cwd: <repo root>
-started (UTC): 2026-11-28T05:31:39+00:00
+started (UTC): 2026-11-28T05:47:10+00:00
 python: 3.11.9 on Windows-10-10.0.26300-SP0
-schema: acad_1868_v9
+schema: acad_1868_py
 
 ----- stdout -----
 ============================= test session starts =============================
@@ -12,39 +12,51 @@ rootdir: <repo root>
 configfile: pytest.ini
 plugins: asyncio-1.5.0, cov-7.1.0, anyio-4.15.1, hydra-core-1.3.2, typeguard-4.5.2
 asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
-collecting ... collected 29 items
+collecting ... collected 41 items
 
-tests/test_active_rule_unique.py::test_second_active_rule_same_org_and_level_fails PASSED [  3%]
-tests/test_active_rule_unique.py::test_second_inactive_rule_allowed PASSED [  6%]
-tests/test_active_rule_unique.py::test_deactivate_then_new_active_allowed PASSED [ 10%]
-tests/test_active_rule_unique.py::test_different_org_same_level_both_allowed PASSED [ 13%]
-tests/test_active_rule_unique.py::test_same_org_different_levels_both_allowed PASSED [ 17%]
-tests/test_active_rule_unique.py::test_invalid_status_rejected_by_check PASSED [ 20%]
-tests/test_active_rule_unique.py::test_courses_per_term_out_of_range_rejected PASSED [ 24%]
-tests/test_active_rule_unique.py::test_concurrent_active_insert_one_wins PASSED [ 27%]
-tests/test_balance_view.py::test_three_debits_one_refund_remaining_is_quota_minus_two PASSED [ 31%]
-tests/test_balance_view.py::test_invariant_holds_after_every_write PASSED [ 34%]
-tests/test_balance_view.py::test_no_entries_keeps_row_with_zero_used PASSED [ 37%]
-tests/test_balance_view.py::test_quota_floor_refuses_a_debit_beyond_the_quota PASSED [ 41%]
-tests/test_balance_view.py::test_same_membership_two_companies_grouped_by_membership PASSED [ 44%]
-tests/test_balance_view.py::test_soft_deleted_entry_not_counted PASSED   [ 48%]
-tests/test_balance_view.py::test_category_gate_decides_before_a_row_exists PASSED [ 51%]
-tests/test_balance_view.py::test_gate_follows_the_current_rule_categories PASSED [ 55%]
-tests/test_balance_view.py::test_quota_is_pinned_to_the_rule_effective_at_term_start PASSED [ 58%]
-tests/test_idempotency.py::test_duplicate_key_raises_and_keeps_single_row PASSED [ 62%]
-tests/test_idempotency.py::test_different_keys_same_membership_both_inserted PASSED [ 65%]
-tests/test_idempotency.py::test_on_conflict_ignore_returns_false PASSED  [ 68%]
-tests/test_idempotency.py::test_key_length_128_ok_129_rejected PASSED    [ 72%]
-tests/test_idempotency.py::test_empty_key_rejected PASSED                [ 75%]
-tests/test_idempotency.py::test_key_with_spaces_and_cjk_allowed PASSED   [ 79%]
-tests/test_idempotency.py::test_duplicate_inside_same_transaction_rolls_back_all PASSED [ 82%]
-tests/test_renewal_reset.py::test_renewal_new_membership_resets_usage_and_keeps_old_entries PASSED [ 86%]
-tests/test_renewal_reset.py::test_renewal_with_level_change_uses_new_level_rule PASSED [ 89%]
-tests/test_renewal_reset.py::test_rule_quota_change_reflects_live_but_entries_unchanged PASSED [ 93%]
-tests/test_renewal_reset.py::test_rule_inactive_falls_back_to_previous_active PASSED [ 96%]
-tests/test_renewal_reset.py::test_membership_deleted_but_entries_kept PASSED [100%]
+tests/test_active_rule_unique.py::test_second_active_rule_same_org_and_level_fails PASSED [  2%]
+tests/test_active_rule_unique.py::test_second_inactive_rule_allowed PASSED [  4%]
+tests/test_active_rule_unique.py::test_deactivate_then_new_active_allowed PASSED [  7%]
+tests/test_active_rule_unique.py::test_different_org_same_level_both_allowed PASSED [  9%]
+tests/test_active_rule_unique.py::test_same_org_different_levels_both_allowed PASSED [ 12%]
+tests/test_active_rule_unique.py::test_invalid_status_rejected_by_check PASSED [ 14%]
+tests/test_active_rule_unique.py::test_courses_per_term_out_of_range_rejected PASSED [ 17%]
+tests/test_active_rule_unique.py::test_concurrent_active_insert_one_wins PASSED [ 19%]
+tests/test_balance_view.py::test_three_debits_one_refund_remaining_is_quota_minus_two PASSED [ 21%]
+tests/test_balance_view.py::test_invariant_holds_after_every_write PASSED [ 24%]
+tests/test_balance_view.py::test_no_entries_keeps_row_with_zero_used PASSED [ 26%]
+tests/test_balance_view.py::test_quota_floor_refuses_a_debit_beyond_the_quota PASSED [ 29%]
+tests/test_balance_view.py::test_same_membership_two_companies_grouped_by_membership PASSED [ 31%]
+tests/test_balance_view.py::test_soft_deleted_entry_not_counted PASSED   [ 34%]
+tests/test_balance_view.py::test_category_gate_decides_before_a_row_exists PASSED [ 36%]
+tests/test_balance_view.py::test_gate_follows_the_current_rule_categories PASSED [ 39%]
+tests/test_balance_view.py::test_quota_is_pinned_to_the_rule_effective_at_term_start PASSED [ 41%]
+tests/test_idempotency.py::test_duplicate_key_raises_and_keeps_single_row PASSED [ 43%]
+tests/test_idempotency.py::test_different_keys_same_membership_both_inserted PASSED [ 46%]
+tests/test_idempotency.py::test_on_conflict_ignore_returns_false PASSED  [ 48%]
+tests/test_idempotency.py::test_key_length_128_ok_129_rejected PASSED    [ 51%]
+tests/test_idempotency.py::test_empty_key_rejected PASSED                [ 53%]
+tests/test_idempotency.py::test_key_with_spaces_and_cjk_allowed PASSED   [ 56%]
+tests/test_idempotency.py::test_duplicate_inside_same_transaction_rolls_back_all PASSED [ 58%]
+tests/test_renewal_reset.py::test_renewal_new_membership_resets_usage_and_keeps_old_entries PASSED [ 60%]
+tests/test_renewal_reset.py::test_renewal_with_level_change_uses_new_level_rule PASSED [ 63%]
+tests/test_renewal_reset.py::test_rule_quota_change_reflects_live_but_entries_unchanged PASSED [ 65%]
+tests/test_renewal_reset.py::test_rule_inactive_falls_back_to_previous_active PASSED [ 68%]
+tests/test_renewal_reset.py::test_membership_deleted_but_entries_kept PASSED [ 70%]
+tests/test_schema_name_guard.py::test_plain_name_accepted PASSED         [ 73%]
+tests/test_schema_name_guard.py::test_empty_falls_back_to_the_default PASSED [ 75%]
+tests/test_schema_name_guard.py::test_anything_else_is_rejected[acad; DROP TABLE acad_entitlement_rule] PASSED [ 78%]
+tests/test_schema_name_guard.py::test_anything_else_is_rejected[acad') --] PASSED [ 80%]
+tests/test_schema_name_guard.py::test_anything_else_is_rejected[acad" OR 1=1 --] PASSED [ 82%]
+tests/test_schema_name_guard.py::test_anything_else_is_rejected[Acad_1868] PASSED [ 85%]
+tests/test_schema_name_guard.py::test_anything_else_is_rejected[acad-1868] PASSED [ 87%]
+tests/test_schema_name_guard.py::test_anything_else_is_rejected[acad 1868] PASSED [ 90%]
+tests/test_schema_name_guard.py::test_anything_else_is_rejected[1acad] PASSED [ 92%]
+tests/test_schema_name_guard.py::test_anything_else_is_rejected[$acad] PASSED [ 95%]
+tests/test_schema_name_guard.py::test_anything_else_is_rejected[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa] PASSED [ 97%]
+tests/test_schema_name_guard.py::test_quoting_happens_only_after_validation PASSED [100%]
 
-============================= 29 passed in 22.40s =============================
+============================= 41 passed in 24.14s =============================
 
 ----- stderr -----
 

@@ -13,6 +13,7 @@ same schema is dropped at teardown; nothing else in the database is touched.
 from __future__ import annotations
 
 import os
+import sys
 import uuid
 from pathlib import Path
 
@@ -25,6 +26,14 @@ from sqlalchemy.orm import Session
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST_URL_ENV = "ACAD_TEST_DATABASE_URL"
+
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+# The module function and the session-scoped fixture below share a name on
+# purpose (the fixture hands the validated name to tests), so import the
+# validator under a distinct alias.
+from models.ident import schema_name as validate_schema_name  # noqa: E402
 
 
 def _test_url() -> str:
@@ -46,6 +55,7 @@ def _alembic_config(url: str, schema: str) -> Config:
 
 
 def _create_schema(url: str, schema: str) -> None:
+    schema = validate_schema_name(schema, variable="ACAD_TEST_SCHEMA")
     admin = create_engine(url, isolation_level="AUTOCOMMIT")
     with admin.connect() as conn:
         exists = conn.execute(
@@ -60,6 +70,7 @@ def _create_schema(url: str, schema: str) -> None:
 
 
 def _drop_schema(url: str, schema: str) -> None:
+    schema = validate_schema_name(schema, variable="ACAD_TEST_SCHEMA") or ""
     if not schema.startswith("acad_"):
         raise RuntimeError(f"refusing to drop unexpected schema name: {schema}")
     admin = create_engine(url, isolation_level="AUTOCOMMIT")
@@ -70,7 +81,9 @@ def _drop_schema(url: str, schema: str) -> None:
 
 @pytest.fixture(scope="session")
 def schema_name() -> str:
-    explicit = os.environ.get("ACAD_TEST_SCHEMA", "").strip()
+    explicit = validate_schema_name(
+        os.environ.get("ACAD_TEST_SCHEMA"), variable="ACAD_TEST_SCHEMA"
+    )
     return explicit or ("acad_test_" + uuid.uuid4().hex[:12])
 
 

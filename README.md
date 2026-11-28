@@ -10,12 +10,14 @@
 | `models/acad_entitlement.py` | 规则表 `acad_entitlement_rule`、流水表 `acad_entitlement_entry`、余额视图声明 `acad_entitlement_balance_v` |
 | `models/base.py` | 声明式基类 + 统一审计列（`created_at/created_by/updated_at/deleted_at`） |
 | `models/crm_membership_stub.py` | S2-CRM 会籍接口桩（mock），见第 6 节对接点 |
+| `models/ident.py` | schema 名校验：环境变量进来的标识符先过白名单正则再进 DDL / `search_path` |
 | `migrations/versions/0001_acad_entitlement.py` | 两表 + 视图 + 索引；`downgrade` 先 `DROP VIEW` 再 `DROP TABLE` |
 | `services/acad_entitlement_service.py` | 流水写入（`raise` / `ON CONFLICT DO NOTHING` 两种口径）与余额读取 |
 | `tests/test_balance_view.py` | 验收 1：3 扣 1 退 → `remaining = quota - 2`；另含每次写入后的恒等式、空流水、quota=0 的写侧下限、多企业、软删除、写侧类别准入、会籍期锁定额度 |
 | `tests/test_idempotency.py` | 验收 2：重复 `idempotency_key` 插入失败 |
 | `tests/test_active_rule_unique.py` | 验收 3：同 org 同等级第二条 active 规则失败 |
 | `tests/test_renewal_reset.py` | 续约：新会籍新算、旧会籍流水保留 |
+| `tests/test_schema_name_guard.py` | schema 名只接受小写字母/数字/下划线，注入式取值一律 `ValueError` |
 | `scripts/run_checks.py` | 迁移 up/down/up 与 schema 自省，产出 `docs/checks/migration.log` |
 | `scripts/run_tests.py` | 跑 pytest 并把原始输出与退出码写进 `docs/checks/pytest.log` |
 | `scripts/negative_control.py` | 反向对照：把四处关键定义改错，证明三条验收真的会变红 |
@@ -108,12 +110,12 @@ python scripts/run_tests.py               # 等价于 python -m pytest -v tests�
 实测输出：
 
 ```text
-collected 29 items
-... 29 passed in 22.40s
+collected 41 items
+... 41 passed in 24.14s
 EXIT_CODE=0
 ```
 
-## 4. 口径（五处最容易写错的地方）
+## 4. 口径（六处最容易写错的地方）
 
 1. `used = 扣减合计 − 退回合计 = -SUM(delta)`，**不是** `SUM(ABS(delta))`。写成绝对值时 3 扣 1 退会得到 `used=4`、`remaining=6`，
    正确值是 `used=2`、`remaining=8`（见 `docs/checks/negative_control.log`）。
@@ -121,12 +123,16 @@ EXIT_CODE=0
    这样历史规则可以留多条 `inactive`；全列唯一会把历史规则挡死。
 3. 续约只新增一条会籍（新 `membership_id`），**禁止 `UPDATE membership_id` 去搬历史流水**；视图按 `membership_id` 聚合，
    新会籍自然从 0 开始，旧会籍余额与流水原样不动。
-4. `applies_to_categories` 是**抵扣范围**，判断点在**写流水之前**，不在视图里：
+4. schema 名来自环境变量（`ACAD_DB_SCHEMA` / `ACAD_TEST_SCHEMA` / ...），但配置不是可信输入：
+   它会被拼进 `CREATE SCHEMA` 和 `-csearch_path=`，所以统一走 `models/ident.py` 的 `schema_name()`，
+   只接受 `^[a-z_][a-z0-9_]{0,62}$`，其余直接 `ValueError`（不转义、不放过）。`verify.sh`、夹具、
+   迁移脚本都用同一个函数，没有第二条路子。
+5. `applies_to_categories` 是**抵扣范围**，判断点在**写流水之前**，不在视图里：
    `services/acad_entitlement_service.py` 的 `is_category_deductible()` 按会籍当前规则的类别列表判一次，
    范围外的报名**根本不写流水**（另行计费）。视图只按 `delta` 求和，不再按课程类别过滤——否则同一会籍
    插 3 扣 1 退、其中一条类别不在规则列表里时，`remaining` 就不等于 `quota - 2`，验收会挂。
    规则改类别只影响之后的写入，不改历史（有用例）。
-5. `quota` 取**该会籍期开始时已生效的那一版规则**（`term_start` 之前 effective 的最新一条），不是永远取现在 active 的那条：
+6. `quota` 取**该会籍期开始时已生效的那一版规则**（`term_start` 之前 effective 的最新一条），不是永远取现在 active 的那条：
    规则改门数或换版不会改已开始会籍期的额度；会籍没有 `term_start` 时退回取当前 active 规则。
 
 `remaining` 不会小于 0：写流水前 `record_entry()` 先读一次余额，扣到负数就直接抛

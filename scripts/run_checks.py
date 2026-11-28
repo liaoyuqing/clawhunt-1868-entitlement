@@ -21,7 +21,11 @@ from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
 from sqlalchemy import create_engine, text  # noqa: E402
 
-SCHEMA = os.environ.get('ACAD_CHECK_SCHEMA', 'acad_1868_check')
+from models.ident import schema_name  # noqa: E402
+
+SCHEMA = schema_name(
+    os.environ.get('ACAD_CHECK_SCHEMA'), default='acad_1868_check', variable='ACAD_CHECK_SCHEMA'
+)
 CHECKS = ROOT / 'docs' / 'checks'
 
 

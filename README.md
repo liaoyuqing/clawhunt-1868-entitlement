@@ -28,6 +28,9 @@
 **需要**：Python 3.11+（实测 3.11.9）、PostgreSQL 15 或 16（本机实测 15.19；代码按 16 写但不使用 16 独有语法）、
 `SQLAlchemy 2.0.49`、`alembic 1.18.4`、`psycopg[binary] 3.2.3`、`pytest 9.2.0`。
 
+**可选**：Docker + Compose —— 只在「机器上没有现成 PostgreSQL」时用来一条命令起一个临时实例（见 2.0）；
+已经有库就完全不需要 Docker，也不需要网络去 pull 镜像。
+
 **不需要**：不需要起 FastAPI 进程，不需要 Redis 与 pgvector，不需要任何外部服务或第三方 SDK（没有任何组件会把数据发出去）。
 `pip install` 这一步需要一个能访问 PyPI 的网络（或配置好的本地/内网镜像）；装完之后跑迁移与测试全程离线。
 若目标环境不能连外网，请先把四个轮子下载到内网镜像，再用 `pip install --no-index --find-links <dir> -r requirements.txt`。

@@ -2,8 +2,14 @@
 
 from services.acad_entitlement_service import (
     get_balance,
+    is_category_deductible,
     list_balances,
     record_entry,
 )
 
-__all__ = ["get_balance", "list_balances", "record_entry"]
+__all__ = [
+    "get_balance",
+    "is_category_deductible",
+    "list_balances",
+    "record_entry",
+]

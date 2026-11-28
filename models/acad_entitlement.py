@@ -120,6 +120,10 @@ class AcadEntitlementEntry(TimestampMixin, Base):
     delta: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     reason: Mapped[str] = mapped_column(String(32), nullable=False)
     operator_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    # 课程类别，用于事后核对这笔扣减是否落在规则的 applies_to_categories 范围内。
+    # 是否扣减由写流水之前判断（services/acad_entitlement_service.py 的
+    # is_category_deductible），这里只把判断依据落下来，便于审计。
+    course_category: Mapped[str | None] = mapped_column(Text)
     note: Mapped[str | None] = mapped_column(Text)
     idempotency_key: Mapped[str] = mapped_column(Text, nullable=False)
 

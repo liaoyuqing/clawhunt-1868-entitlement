@@ -1,12 +1,15 @@
-"""会籍权益门数流水写入与余额读取。
+"""Ledger writes and balance reads for membership entitlement quotas.
 
-写入侧两种口径，由调用方按场景选：
-  * on_conflict="raise"（默认）：裸 INSERT，重复 idempotency_key 直接由唯一约束报错，
-    适合“报名接口绝不允许同一请求落两笔”的场景；
-  * on_conflict="ignore"：INSERT ... ON CONFLICT (idempotency_key) DO NOTHING，
-    重复请求静默返回 False，适合客户端重试。
+"Two write modes, chosen by the caller:
+  * on_conflict="raise" (default): plain INSERT; a repeated idempotency_key is
+    rejected by the unique constraint. Use it when one enrollment request must
+    never produce two ledger rows.
+  * on_conflict="ignore": INSERT ... ON CONFLICT (idempotency_key) DO NOTHING and
+    return False for a duplicate. Use it for client retries.
 
-余额不落表：一律读视图 acad_entitlement_balance_v，used = -SUM(delta)。
+Balance is never persisted: it always comes from the view
+acad_entitlement_balance_v, where used = -SUM(delta) and applies_to_categories
+scopes which ledger rows are counted.
 """
 
 from __future__ import annotations
@@ -14,11 +17,46 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from models.acad_entitlement import AcadEntitlementEntry, acad_entitlement_balance_v
+
+
+def is_category_deductible(
+    session: Session,
+    *,
+    org_id: uuid.UUID,
+    membership_id: uuid.UUID,
+    course_category: str | None,
+) -> bool:
+    """Whether an enrollment in this course category may consume the quota.
+
+    Mirrors the view filter exactly: a null category (manual adjustments and
+    other non-category entries) is always allowed; otherwise the category must
+    be listed in the membership's current active rule for its level. No active
+    rule, or a rule without the category, means the enrollment is not covered
+    by the entitlement and must be billed another way.
+    """
+    if course_category is None:
+        return True
+    stmt = text(
+        "SELECT 1 "
+        "FROM crm_membership_stub m "
+        "JOIN acad_entitlement_rule r "
+        "  ON r.org_id = m.org_id AND r.membership_level = m.membership_level "
+        "WHERE m.org_id = :org AND m.id = :membership "
+        "  AND m.deleted_at IS NULL "
+        "  AND r.status = 'active' AND r.deleted_at IS NULL "
+        "  AND :category = ANY (r.applies_to_categories) "
+        "LIMIT 1"
+    )
+    found = session.execute(
+        stmt,
+        {"org": org_id, "membership": membership_id, "category": course_category},
+    ).first()
+    return found is not None
 
 
 def record_entry(
@@ -33,10 +71,11 @@ def record_entry(
     company_id: uuid.UUID | None = None,
     enrollment_id: uuid.UUID | None = None,
     operator_id: uuid.UUID | None = None,
+    course_category: str | None = None,
     note: str | None = None,
     on_conflict: str = "raise",
 ) -> bool:
-    """写一条流水，返回是否真的新增了一行。"""
+    """Write one ledger row; return whether a row was actually added."""
     values: dict[str, Any] = {
         "org_id": org_id,
         "membership_id": membership_id,
@@ -47,6 +86,7 @@ def record_entry(
         "company_id": company_id,
         "enrollment_id": enrollment_id,
         "operator_id": operator_id,
+        "course_category": course_category,
         "note": note,
     }
     if on_conflict == "raise":
@@ -65,7 +105,7 @@ def record_entry(
 
 
 def get_balance(session: Session, membership_id: uuid.UUID) -> Any:
-    """按会籍 id 取余额行（quota / used / remaining）。无此会籍返回 None。"""
+    """Balance row (quota / used / remaining) for one membership, or None."""
     stmt = select(acad_entitlement_balance_v).where(
         acad_entitlement_balance_v.c.membership_id == membership_id
     )
@@ -73,7 +113,7 @@ def get_balance(session: Session, membership_id: uuid.UUID) -> Any:
 
 
 def list_balances(session: Session, org_id: uuid.UUID) -> list[Any]:
-    """按 org 列全部会籍余额，便于对账与报表。"""
+    """Every membership balance in one org, ordered by membership id."""
     stmt = (
         select(acad_entitlement_balance_v)
         .where(acad_entitlement_balance_v.c.org_id == org_id)

@@ -31,29 +31,38 @@ WITH membership_base AS (
             s.membership_level
            FROM acad_1868_check.crm_membership_stub s
           WHERE s.deleted_at IS NULL
-        ), orphan_base AS (
-         SELECT DISTINCT e.org_id,
-            e.membership_id,
-            e.company_id
-           FROM acad_1868_check.acad_entitlement_entry e
-          WHERE e.deleted_at IS NULL AND NOT (EXISTS ( SELECT 1
-                   FROM membership_base b_1
-                  WHERE b_1.org_id = e.org_id AND b_1.membership_id = e.membership_id))
-        ), entry_totals AS (
-         SELECT e.org_id,
-            e.membership_id,
-            sum(e.delta)::integer AS delta_sum
-           FROM acad_1868_check.acad_entitlement_entry e
-          WHERE e.deleted_at IS NULL
-          GROUP BY e.org_id, e.membership_id
         ), active_rule AS (
          SELECT DISTINCT ON (r.org_id, r.membership_level) r.org_id,
             r.membership_level,
             r.id AS rule_id,
-            r.courses_per_term
+            r.courses_per_term,
+            r.applies_to_categories
            FROM acad_1868_check.acad_entitlement_rule r
           WHERE r.status::text = 'active'::text AND r.deleted_at IS NULL
           ORDER BY r.org_id, r.membership_level, r.effective_from DESC, r.created_at DESC
+        ), scoped_entry AS (
+         SELECT e.org_id,
+            e.membership_id,
+            e.company_id,
+            e.delta
+           FROM acad_1868_check.acad_entitlement_entry e
+             LEFT JOIN membership_base mb ON mb.org_id = e.org_id AND mb.membership_id = e.membership_id
+             LEFT JOIN active_rule ar_1 ON ar_1.org_id = e.org_id AND ar_1.membership_level::text = mb.membership_level::text
+          WHERE e.deleted_at IS NULL AND (e.course_category IS NULL OR (e.course_category = ANY (ar_1.applies_to_categories)))
+        ), entry_totals AS (
+         SELECT s.org_id,
+            s.membership_id,
+            sum(s.delta)::integer AS delta_sum
+           FROM scoped_entry s
+          GROUP BY s.org_id, s.membership_id
+        ), orphan_base AS (
+         SELECT DISTINCT s.org_id,
+            s.membership_id,
+            s.company_id
+           FROM scoped_entry s
+          WHERE NOT (EXISTS ( SELECT 1
+                   FROM membership_base b_1
+                  WHERE b_1.org_id = s.org_id AND b_1.membership_id = s.membership_id))
         )
  SELECT b.org_id,
     b.membership_id,

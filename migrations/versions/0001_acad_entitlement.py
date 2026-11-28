@@ -25,6 +25,11 @@ VIEW_NAME = "acad_entitlement_balance_v"
 #   used      = 扣减合计 - 退回合计 = -SUM(delta)（不是 SUM(ABS(delta))）
 #   remaining = quota - used
 # 余额不落表，每次实时聚合；续约生成新会籍 id 后旧 id 的流水原样保留。
+#
+# applies_to_categories 是本视图的抵扣范围过滤：一条流水只有在 course_category 为空（人工
+# 调整这类不按类别记的流水）或者落在该会籍当前 active 规则的 applies_to_categories 里时，
+# 才计入 used。写流水之前是否允许扣减由 services 层的 is_category_deductible 先判一次，
+# 视图这里再按同一口径复算，两个口径必须一致（test_balance_view.py 有对应用例）。
 BALANCE_VIEW_SQL = """
 CREATE OR REPLACE VIEW {view} AS
 WITH membership_base AS (
@@ -32,28 +37,40 @@ WITH membership_base AS (
     FROM crm_membership_stub s
     WHERE s.deleted_at IS NULL
 ),
-orphan_base AS (
-    SELECT DISTINCT e.org_id, e.membership_id, e.company_id
-    FROM acad_entitlement_entry e
-    WHERE e.deleted_at IS NULL
-      AND NOT EXISTS (
-          SELECT 1 FROM membership_base b
-          WHERE b.org_id = e.org_id AND b.membership_id = e.membership_id
-      )
-),
-entry_totals AS (
-    SELECT e.org_id, e.membership_id, SUM(e.delta)::integer AS delta_sum
-    FROM acad_entitlement_entry e
-    WHERE e.deleted_at IS NULL
-    GROUP BY e.org_id, e.membership_id
-),
 active_rule AS (
     SELECT DISTINCT ON (r.org_id, r.membership_level)
-           r.org_id, r.membership_level, r.id AS rule_id, r.courses_per_term
+           r.org_id, r.membership_level, r.id AS rule_id,
+           r.courses_per_term, r.applies_to_categories
     FROM acad_entitlement_rule r
     WHERE r.status = 'active'
       AND r.deleted_at IS NULL
     ORDER BY r.org_id, r.membership_level, r.effective_from DESC, r.created_at DESC
+),
+scoped_entry AS (
+    SELECT e.org_id, e.membership_id, e.company_id, e.delta
+    FROM acad_entitlement_entry e
+    LEFT JOIN membership_base mb
+           ON mb.org_id = e.org_id AND mb.membership_id = e.membership_id
+    LEFT JOIN active_rule ar
+           ON ar.org_id = e.org_id AND ar.membership_level = mb.membership_level
+    WHERE e.deleted_at IS NULL
+      AND (
+          e.course_category IS NULL
+          OR e.course_category = ANY (ar.applies_to_categories)
+      )
+),
+entry_totals AS (
+    SELECT s.org_id, s.membership_id, SUM(s.delta)::integer AS delta_sum
+    FROM scoped_entry s
+    GROUP BY s.org_id, s.membership_id
+),
+orphan_base AS (
+    SELECT DISTINCT s.org_id, s.membership_id, s.company_id
+    FROM scoped_entry s
+    WHERE NOT EXISTS (
+        SELECT 1 FROM membership_base b
+        WHERE b.org_id = s.org_id AND b.membership_id = s.membership_id
+    )
 )
 SELECT
     b.org_id,
@@ -160,6 +177,7 @@ def upgrade() -> None:
         sa.Column("delta", sa.SmallInteger(), nullable=False),
         sa.Column("reason", sa.String(32), nullable=False),
         sa.Column("operator_id", postgresql.UUID(as_uuid=True), nullable=True),
+        sa.Column("course_category", sa.Text(), nullable=True),
         sa.Column("note", sa.Text(), nullable=True),
         sa.Column("idempotency_key", sa.Text(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False,

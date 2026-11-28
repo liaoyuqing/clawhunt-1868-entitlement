@@ -12,7 +12,7 @@
 | `models/crm_membership_stub.py` | S2-CRM 会籍接口桩（mock），见第 6 节对接点 |
 | `migrations/versions/0001_acad_entitlement.py` | 两表 + 视图 + 索引；`downgrade` 先 `DROP VIEW` 再 `DROP TABLE` |
 | `services/acad_entitlement_service.py` | 流水写入（`raise` / `ON CONFLICT DO NOTHING` 两种口径）与余额读取 |
-| `tests/test_balance_view.py` | 验收 1：3 扣 1 退 → `remaining = quota - 2` |
+| `tests/test_balance_view.py` | 验收 1：3 扣 1 退 → `remaining = quota - 2`；另含空流水、quota=0、多企业、软删除、类别范围 |
 | `tests/test_idempotency.py` | 验收 2：重复 `idempotency_key` 插入失败 |
 | `tests/test_active_rule_unique.py` | 验收 3：同 org 同等级第二条 active 规则失败 |
 | `tests/test_renewal_reset.py` | 续约：新会籍新算、旧会籍流水保留 |
@@ -26,7 +26,9 @@
 **需要**：Python 3.11+（实测 3.11.9）、PostgreSQL 15 或 16（本机实测 15.19；代码按 16 写但不使用 16 独有语法）、
 `SQLAlchemy 2.0.49`、`alembic 1.18.4`、`psycopg[binary] 3.2.3`、`pytest 9.2.0`。
 
-**不需要**：FastAPI 进程、Redis、pgvector、任何外部服务或网络下载；也没有任何第三方 SDK 会向外发数据。
+**不需要**：不需要起 FastAPI 进程，不需要 Redis 与 pgvector，不需要任何外部服务或第三方 SDK（没有任何组件会把数据发出去）。
+`pip install` 这一步需要一个能访问 PyPI 的网络（或配置好的本地/内网镜像）；装完之后跑迁移与测试全程离线。
+若目标环境不能连外网，请先把四个轮子下载到内网镜像，再用 `pip install --no-index --find-links <dir> -r requirements.txt`。
 数据库连接串只从环境变量读取（`ACAD_DATABASE_URL` / `ACAD_TEST_DATABASE_URL`），仓库里只有 `<password>` 占位符。
 
 ```bash
@@ -69,12 +71,12 @@ python scripts/run_tests.py               # 等价于 python -m pytest -v tests�
 实测输出：
 
 ```text
-collected 25 items
-... 25 passed in 15.46s
+collected 29 items
+... 29 passed in 22.45s
 EXIT_CODE=0
 ```
 
-## 4. 口径（三处最容易写错的地方）
+## 4. 口径（四处最容易写错的地方）
 
 1. `used = 扣减合计 − 退回合计 = -SUM(delta)`，**不是** `SUM(ABS(delta))`。写成绝对值时 3 扣 1 退会得到 `used=4`、`remaining=6`，
    正确值是 `used=2`、`remaining=8`（见 `docs/checks/negative_control.log`）。
@@ -82,6 +84,10 @@ EXIT_CODE=0
    这样历史规则可以留多条 `inactive`；全列唯一会把历史规则挡死。
 3. 续约只新增一条会籍（新 `membership_id`），**禁止 `UPDATE membership_id` 去搬历史流水**；视图按 `membership_id` 聚合，
    新会籍自然从 0 开始，旧会籍余额与流水原样不动。
+4. `applies_to_categories` 是**抵扣范围**，不是说明字段：一条流水只有在 `course_category` 为空（人工调整这类不按类别记的流水），
+   或落在该会籍当前 active 规则的 `applies_to_categories` 里时，才计入 `used`。写流水之前的准入判断在
+   `services/acad_entitlement_service.py` 的 `is_category_deductible()`，视图按同一口径复算，两边一致（有专门用例）。
+   默认类别是 `founder_core` 与 `master_class`；改成别的列表后，已有流水的计入范围立刻跟着变（有用例）。
 
 `quota = 0` 时视图允许 `remaining` 为负（超额扣减由报名服务拦，本单只负责建模与算数）。
 

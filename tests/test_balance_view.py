@@ -153,3 +153,81 @@ def test_soft_deleted_entry_not_counted(session: Session, org_id):
     )
     session.commit()
     assert get_balance(session, membership.id)["used"] == 1
+
+
+def test_category_outside_rule_scope_not_deducted(session: Session, org_id):
+    """applies_to_categories is the deduction-eligibility filter, not decoration."""
+    membership, _rule = _seed(session, org_id, quota=10)
+    session.commit()
+
+    # in scope: founder_core / master_class are the rule defaults
+    record_entry(
+        session, org_id=org_id, membership_id=membership.id, delta=-1,
+        reason="enroll", idempotency_key="in-0", course_category="founder_core",
+    )
+    record_entry(
+        session, org_id=org_id, membership_id=membership.id, delta=-1,
+        reason="enroll", idempotency_key="in-1", course_category="master_class",
+    )
+    # out of scope: a one-off workshop is not covered by the entitlement
+    record_entry(
+        session, org_id=org_id, membership_id=membership.id, delta=-1,
+        reason="enroll", idempotency_key="out-0", course_category="workshop",
+    )
+    session.commit()
+
+    row = get_balance(session, membership.id)
+    print(f"[category-scope] quota={row['quota']} used={row['used']} "
+          f"remaining={row['remaining']}")
+    assert (row["quota"], row["used"], row["remaining"]) == (10, 2, 8), (
+        "only entries whose course_category is inside applies_to_categories may consume quota"
+    )
+
+
+def test_category_null_entry_always_counted(session: Session, org_id):
+    """Manual adjustments carry no course category and must always count."""
+    membership, _rule = _seed(session, org_id, quota=4)
+    session.commit()
+    record_entry(
+        session, org_id=org_id, membership_id=membership.id, delta=-1,
+        reason="manual_adjust", idempotency_key="manual-0",
+    )
+    session.commit()
+    assert get_balance(session, membership.id)["used"] == 1
+
+
+def test_rule_category_list_change_recomputes_scope(session: Session, org_id):
+    """Editing applies_to_categories changes which existing rows count."""
+    membership, rule = _seed(session, org_id, quota=10)
+    session.commit()
+    record_entry(
+        session, org_id=org_id, membership_id=membership.id, delta=-1,
+        reason="enroll", idempotency_key="ws-0", course_category="workshop",
+    )
+    session.commit()
+    assert get_balance(session, membership.id)["used"] == 0
+
+    rule.applies_to_categories = ["founder_core", "master_class", "workshop"]
+    session.commit()
+    assert get_balance(session, membership.id)["used"] == 1, (
+        "the view must follow the current rule definition"
+    )
+
+
+def test_service_category_gate_matches_view(session: Session, org_id):
+    """The write-side gate and the view filter must agree."""
+    from services.acad_entitlement_service import is_category_deductible
+
+    membership, _rule = _seed(session, org_id, quota=10)
+    session.commit()
+    assert is_category_deductible(
+        session, org_id=org_id, membership_id=membership.id,
+        course_category="founder_core",
+    ) is True
+    assert is_category_deductible(
+        session, org_id=org_id, membership_id=membership.id,
+        course_category="workshop",
+    ) is False
+    assert is_category_deductible(
+        session, org_id=org_id, membership_id=membership.id, course_category=None,
+    ) is True

@@ -12,13 +12,15 @@
 | `models/crm_membership_stub.py` | S2-CRM 会籍接口桩（mock），见第 6 节对接点 |
 | `migrations/versions/0001_acad_entitlement.py` | 两表 + 视图 + 索引；`downgrade` 先 `DROP VIEW` 再 `DROP TABLE` |
 | `services/acad_entitlement_service.py` | 流水写入（`raise` / `ON CONFLICT DO NOTHING` 两种口径）与余额读取 |
-| `tests/test_balance_view.py` | 验收 1：3 扣 1 退 → `remaining = quota - 2`；另含空流水、quota=0、多企业、软删除、类别范围 |
+| `tests/test_balance_view.py` | 验收 1：3 扣 1 退 → `remaining = quota - 2`；另含空流水、quota=0、多企业、软删除、类别口径、会籍期锁定额度 |
 | `tests/test_idempotency.py` | 验收 2：重复 `idempotency_key` 插入失败 |
 | `tests/test_active_rule_unique.py` | 验收 3：同 org 同等级第二条 active 规则失败 |
 | `tests/test_renewal_reset.py` | 续约：新会籍新算、旧会籍流水保留 |
 | `scripts/run_checks.py` | 迁移 up/down/up 与 schema 自省，产出 `docs/checks/migration.log` |
 | `scripts/run_tests.py` | 跑 pytest 并把原始输出与退出码写进 `docs/checks/pytest.log` |
-| `scripts/negative_control.py` | 反向对照：把三处关键定义改错，证明三条验收真的会变红 |
+| `scripts/negative_control.py` | 反向对照：把四处关键定义改错，证明三条验收真的会变红 |
+| `scripts/verify.sh` | 一条命令串起迁移自省 + pytest + 反向对照，输出 `docs/checks/verify.log` |
+| `docker-compose.yml` | 可选：一条命令起一个本地 PostgreSQL 16（数据放内存，`down` 之后不留痕） |
 | `docs/checks/*` | 实测日志（pytest / 迁移 / 反向对照 / schema 自省） |
 
 ## 2. 依赖与运行环境
@@ -37,6 +39,19 @@ pip install -r requirements.txt
 ```
 
 预期输出：`Successfully installed alembic-1.18.4 psycopg-3.2.3 ... SQLAlchemy-2.0.49 ... pytest-9.2.0`。
+
+### 2.0 没有现成 PostgreSQL 时：一条命令起一个
+
+```bash
+export POSTGRES_PASSWORD='<password>'        # 自己定，只在环境变量里
+docker compose up -d                          # postgres:16-alpine，端口 5433，数据在内存里
+export ACAD_DATABASE_URL="postgresql+psycopg://postgres:<password>@127.0.0.1:5433/example_db"
+bash scripts/verify.sh                        # 迁移 + 测试 + 反向对照，一条命令跑完
+docker compose down -v                        # 拆掉，什么都不留
+```
+
+`scripts/verify.sh` 正常结束时最后一行是 `VERIFY_OK`，退出码 0；任何一步失败就是 `VERIFY_FAILED` 且退出码 1。
+不想用 Docker 时，把 `ACAD_DATABASE_URL` 指向任意一个 PostgreSQL 15/16 实例即可，下面两步与 `verify.sh` 等价。
 
 ### 2.1 迁移
 
@@ -71,12 +86,12 @@ python scripts/run_tests.py               # 等价于 python -m pytest -v tests�
 实测输出：
 
 ```text
-collected 29 items
-... 29 passed in 22.45s
+collected 30 items
+... 30 passed in 21.13s
 EXIT_CODE=0
 ```
 
-## 4. 口径（四处最容易写错的地方）
+## 4. 口径（五处最容易写错的地方）
 
 1. `used = 扣减合计 − 退回合计 = -SUM(delta)`，**不是** `SUM(ABS(delta))`。写成绝对值时 3 扣 1 退会得到 `used=4`、`remaining=6`，
    正确值是 `used=2`、`remaining=8`（见 `docs/checks/negative_control.log`）。
@@ -84,10 +99,13 @@ EXIT_CODE=0
    这样历史规则可以留多条 `inactive`；全列唯一会把历史规则挡死。
 3. 续约只新增一条会籍（新 `membership_id`），**禁止 `UPDATE membership_id` 去搬历史流水**；视图按 `membership_id` 聚合，
    新会籍自然从 0 开始，旧会籍余额与流水原样不动。
-4. `applies_to_categories` 是**抵扣范围**，不是说明字段：一条流水只有在 `course_category` 为空（人工调整这类不按类别记的流水），
-   或落在该会籍当前 active 规则的 `applies_to_categories` 里时，才计入 `used`。写流水之前的准入判断在
-   `services/acad_entitlement_service.py` 的 `is_category_deductible()`，视图按同一口径复算，两边一致（有专门用例）。
-   默认类别是 `founder_core` 与 `master_class`；改成别的列表后，已有流水的计入范围立刻跟着变（有用例）。
+4. `applies_to_categories` 是**抵扣范围**，但它的判断点在**写流水之前**，不在视图里：
+   `services/acad_entitlement_service.py` 的 `is_category_deductible()` 用会籍当前 effective 规则的类别列表判一次，
+   范围外的报名**根本不写流水**（另行计费）。视图只按 `delta` 求和，**不再按 `course_category` 过滤**——
+   否则同一会籍插 3 扣 1 退、其中一条类别不在规则列表里时，`remaining` 就不等于 `quota - 2`，验收会挂。
+   `course_category` 仍然落在流水上，用于事后审计「这笔扣减算的是哪一类课」；规则改类别只影响之后的写入，不改历史（有用例）。
+5. `quota` 取**该会籍期开始时已生效的那一版规则**（`term_start` 之前 effective 的最新一条），不是永远取现在 active 的那条：
+   规则改门数或换版不会改已开始会籍期的额度；会籍没有 `term_start` 时退回取当前 active 规则。
 
 `quota = 0` 时视图允许 `remaining` 为负（超额扣减由报名服务拦，本单只负责建模与算数）。
 
@@ -98,8 +116,9 @@ EXIT_CODE=0
 | `docs/checks/pytest.log` | pytest `-v` 全量输出、Python/平台版本、`EXIT_CODE=0` |
 | `docs/checks/migration.log` | `upgrade head` → `downgrade base` → `upgrade head`，含建出的表/视图/索引与视图定义 |
 | `docs/checks/schema.json` | 同一轮的机器可读自省结果（表、视图、索引、视图列类型） |
-| `docs/checks/negative_control.log` | 三处关键定义改错后的对照结果，证明验收不是空跑 |
+| `docs/checks/negative_control.log` | 四处关键定义改错后的对照结果，证明验收不是空跑 |
 | `docs/checks/clean-clone-verify.log` | 从 GitHub 干净克隆后 `pip install` → `alembic upgrade/downgrade/upgrade` → `pytest` → 反向对照 的整段原始输出 |
+| `docs/checks/verify.log` | `scripts/verify.sh` 一条命令跑完全套的原始输出 |
 
 `migration.log` 里能看到：
 
@@ -149,8 +168,8 @@ crm_membership_stub(id, org_id, site_id, company_id, membership_level,
 
 ```text
 org_id, membership_id, company_id, membership_level, rule_id, quota, used, remaining
-quota     = 该 org 该等级当前 active 规则的 courses_per_term
-used      = -SUM(delta)   （只算 deleted_at IS NULL 的流水）
+quota     = 该会籍期开始时已生效的那一版规则的 courses_per_term
+used      = -SUM(delta)   （只算 deleted_at IS NULL 的流水，不按类别过滤）
 remaining = quota - used
 ```
 

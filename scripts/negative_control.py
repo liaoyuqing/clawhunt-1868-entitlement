@@ -3,6 +3,7 @@
 For every AC the same objects are rebuilt with the wrong definition and the
 observed result is compared with the correct one:
   AC1  used = SUM(ABS(delta))            -> remaining differs from the correct value
+  AC1b view filters by applies_to_categories -> a mixed-category ledger loses a debit
   AC2  UNIQUE on idempotency_key dropped -> duplicate insert accepted
   AC3  partial unique index dropped      -> second active rule accepted
 
@@ -62,7 +63,8 @@ def apply_migration() -> None:
     command.upgrade(cfg, 'head')
 
 
-def seed() -> None:
+def seed(categories=None) -> None:
+    """3 debits + 1 refund; categories optionally assigns one category per row."""
     with app_engine().begin() as conn:
         conn.execute(text(
             'INSERT INTO crm_membership_stub (id, org_id, company_id, membership_level) '
@@ -71,13 +73,15 @@ def seed() -> None:
         conn.execute(text(
             'INSERT INTO acad_entitlement_rule (org_id, membership_level, courses_per_term) '
             'VALUES (:o, :l, 10)'), {'o': str(ORG), 'l': 'gold'})
-        for i, delta in enumerate([-1, -1, -1, 1]):
+        rows = list(zip([-1, -1, -1, 1], categories or [None] * 4))
+        for i, (delta, category) in enumerate(rows):
             conn.execute(text(
                 'INSERT INTO acad_entitlement_entry '
-                '(org_id, membership_id, delta, reason, idempotency_key) '
-                'VALUES (:o, :m, :d, :r, :k)'),
+                '(org_id, membership_id, delta, reason, idempotency_key, course_category) '
+                'VALUES (:o, :m, :d, :r, :k, :c)'),
                 {'o': str(ORG), 'm': str(MEMBERSHIP), 'd': delta,
-                 'r': 'enroll' if delta < 0 else 'cancel', 'k': 'neg-' + str(i)})
+                 'r': 'enroll' if delta < 0 else 'cancel', 'k': 'neg-' + str(i),
+                 'c': category})
 
 
 def balance():
@@ -106,6 +110,33 @@ def wrong_view_sql() -> str:
     return head + body
 
 
+def scoped_view_sql() -> str:
+    """Wrong variant: sums only rows inside the current applies_to_categories."""
+    view = qualified("acad_entitlement_balance_v")
+    member = qualified("crm_membership_stub")
+    rule = qualified("acad_entitlement_rule")
+    entry = qualified("acad_entitlement_entry")
+    return (
+        "CREATE OR REPLACE VIEW " + view + " AS "
+        "SELECT m.org_id, m.id AS membership_id, m.company_id, m.membership_level, "
+        "r.id AS rule_id, COALESCE(r.courses_per_term, 0) AS quota, "
+        "COALESCE(-a.total, 0) AS used, "
+        "COALESCE(r.courses_per_term, 0) - COALESCE(-a.total, 0) AS remaining "
+        "FROM " + member + " m "
+        "LEFT JOIN " + rule + " r ON r.org_id = m.org_id "
+        "  AND r.membership_level = m.membership_level AND r.status = " + chr(39) + "active" + chr(39) + " "
+        "LEFT JOIN (SELECT e.membership_id, SUM(e.delta)::integer AS total "
+        "  FROM " + entry + " e "
+        "  LEFT JOIN " + member + " mm ON mm.id = e.membership_id "
+        "  LEFT JOIN " + rule + " rr ON rr.org_id = e.org_id "
+        "    AND rr.membership_level = mm.membership_level "
+        "    AND rr.status = " + chr(39) + "active" + chr(39) + " "
+        "  WHERE (e.course_category IS NULL "
+        "         OR e.course_category = ANY (rr.applies_to_categories)) "
+        "  GROUP BY e.membership_id) a ON a.membership_id = m.id"
+    )
+
+
 def main() -> int:
     CHECKS.mkdir(parents=True, exist_ok=True)
     log: list[str] = []
@@ -130,6 +161,30 @@ def main() -> int:
         log.append('control OK: wrong definition gives remaining=%s, not %s' % (bad[2], good[2]))
         log.append('under the wrong view the assertion remaining == quota - 2 is '
                    + str(bad[2] == bad[0] - 2))
+
+    log.append('')
+    log.append('== AC1b: a view that filters by course_category ==')
+    reset_schema()
+    apply_migration()
+    seed(categories=['founder_core', 'founder_core', 'workshop', 'founder_core'])
+    good_mixed = balance()
+    log.append('correct view (sums every non-deleted row): quota=%s used=%s remaining=%s'
+               % good_mixed)
+    log.append('assertion remaining == quota - 2 holds: ' + str(good_mixed[2] == good_mixed[0] - 2))
+    with admin().connect() as conn:
+        conn.execute(text('DROP VIEW ' + qualified('acad_entitlement_balance_v')))
+        conn.execute(text(scoped_view_sql()))
+    bad_mixed = balance()
+    log.append('view that also filters by applies_to_categories: quota=%s used=%s remaining=%s'
+               % bad_mixed)
+    if bad_mixed[2] == good_mixed[2]:
+        log.append('CONTROL FAILED: filtering by category did not move the balance')
+        failures += 1
+    else:
+        log.append('control OK: within one ledger the filtered view reports remaining=%s, not %s,'
+                   % (bad_mixed[2], good_mixed[2]))
+        log.append('so filtering inside the view would break the invariant '
+                   'remaining == quota - (debits - refunds)')
 
     log.append('')
     log.append('== AC2: duplicate idempotency_key ==')

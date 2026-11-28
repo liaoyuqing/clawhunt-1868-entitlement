@@ -5,6 +5,13 @@ wrong view (used = SUM(ABS(delta))): quota=10 used=4 remaining=6
 control OK: wrong definition gives remaining=6, not 8
 under the wrong view the assertion remaining == quota - 2 is False
 
+== AC1b: a view that filters by course_category ==
+correct view (sums every non-deleted row): quota=10 used=2 remaining=8
+assertion remaining == quota - 2 holds: True
+view that also filters by applies_to_categories: quota=10 used=1 remaining=9
+control OK: within one ledger the filtered view reports remaining=9, not 8,
+so filtering inside the view would break the invariant remaining == quota - (debits - refunds)
+
 == AC2: duplicate idempotency_key ==
 with UNIQUE constraint: duplicate rejected by IntegrityError
 without UNIQUE constraint: duplicate inserted, so AC2 really depends on the constraint and not on application code

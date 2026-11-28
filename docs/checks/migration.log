@@ -2,16 +2,16 @@
 tables: acad_entitlement_entry, acad_entitlement_rule, alembic_version, crm_membership_stub
 views: acad_entitlement_balance_v
 view columns: org_id:uuid, membership_id:uuid, company_id:uuid, membership_level:character varying, rule_id:uuid, quota:integer, used:integer, remaining:integer
-index acad_entitlement_entry_idempotency_key_key: CREATE UNIQUE INDEX acad_entitlement_entry_idempotency_key_key ON acad_1868_check.acad_entitlement_entry USING btree (idempotency_key)
-index alembic_version_pkc: CREATE UNIQUE INDEX alembic_version_pkc ON acad_1868_check.alembic_version USING btree (version_num)
-index ix_acad_entitlement_entry_membership_id: CREATE INDEX ix_acad_entitlement_entry_membership_id ON acad_1868_check.acad_entitlement_entry USING btree (membership_id)
-index ix_acad_entitlement_entry_org_created_at: CREATE INDEX ix_acad_entitlement_entry_org_created_at ON acad_1868_check.acad_entitlement_entry USING btree (org_id, created_at)
-index ix_acad_entitlement_rule_org_level: CREATE INDEX ix_acad_entitlement_rule_org_level ON acad_1868_check.acad_entitlement_rule USING btree (org_id, membership_level)
-index ix_crm_membership_stub_org_company: CREATE INDEX ix_crm_membership_stub_org_company ON acad_1868_check.crm_membership_stub USING btree (org_id, company_id)
-index pk_acad_entitlement_entry: CREATE UNIQUE INDEX pk_acad_entitlement_entry ON acad_1868_check.acad_entitlement_entry USING btree (id)
-index pk_acad_entitlement_rule: CREATE UNIQUE INDEX pk_acad_entitlement_rule ON acad_1868_check.acad_entitlement_rule USING btree (id)
-index pk_crm_membership_stub: CREATE UNIQUE INDEX pk_crm_membership_stub ON acad_1868_check.crm_membership_stub USING btree (id)
-index uq_acad_rule_active: CREATE UNIQUE INDEX uq_acad_rule_active ON acad_1868_check.acad_entitlement_rule USING btree (org_id, membership_level) WHERE ((status)::text = 'active'::text)
+index acad_entitlement_entry_idempotency_key_key: CREATE UNIQUE INDEX acad_entitlement_entry_idempotency_key_key ON acad_1868_chk4.acad_entitlement_entry USING btree (idempotency_key)
+index alembic_version_pkc: CREATE UNIQUE INDEX alembic_version_pkc ON acad_1868_chk4.alembic_version USING btree (version_num)
+index ix_acad_entitlement_entry_membership_id: CREATE INDEX ix_acad_entitlement_entry_membership_id ON acad_1868_chk4.acad_entitlement_entry USING btree (membership_id)
+index ix_acad_entitlement_entry_org_created_at: CREATE INDEX ix_acad_entitlement_entry_org_created_at ON acad_1868_chk4.acad_entitlement_entry USING btree (org_id, created_at)
+index ix_acad_entitlement_rule_org_level: CREATE INDEX ix_acad_entitlement_rule_org_level ON acad_1868_chk4.acad_entitlement_rule USING btree (org_id, membership_level)
+index ix_crm_membership_stub_org_company: CREATE INDEX ix_crm_membership_stub_org_company ON acad_1868_chk4.crm_membership_stub USING btree (org_id, company_id)
+index pk_acad_entitlement_entry: CREATE UNIQUE INDEX pk_acad_entitlement_entry ON acad_1868_chk4.acad_entitlement_entry USING btree (id)
+index pk_acad_entitlement_rule: CREATE UNIQUE INDEX pk_acad_entitlement_rule ON acad_1868_chk4.acad_entitlement_rule USING btree (id)
+index pk_crm_membership_stub: CREATE UNIQUE INDEX pk_crm_membership_stub ON acad_1868_chk4.crm_membership_stub USING btree (id)
+index uq_acad_rule_active: CREATE UNIQUE INDEX uq_acad_rule_active ON acad_1868_chk4.acad_entitlement_rule USING btree (org_id, membership_level) WHERE ((status)::text = 'active'::text)
 
 == alembic downgrade base (rollback proof) ==
 tables left: 1 -> ['alembic_version']
@@ -28,60 +28,59 @@ WITH membership_base AS (
          SELECT s.org_id,
             s.id AS membership_id,
             s.company_id,
-            s.membership_level
-           FROM acad_1868_check.crm_membership_stub s
+            s.membership_level,
+            s.term_start
+           FROM acad_1868_chk4.crm_membership_stub s
           WHERE s.deleted_at IS NULL
-        ), active_rule AS (
-         SELECT DISTINCT ON (r.org_id, r.membership_level) r.org_id,
-            r.membership_level,
-            r.id AS rule_id,
-            r.courses_per_term,
-            r.applies_to_categories
-           FROM acad_1868_check.acad_entitlement_rule r
-          WHERE r.status::text = 'active'::text AND r.deleted_at IS NULL
-          ORDER BY r.org_id, r.membership_level, r.effective_from DESC, r.created_at DESC
-        ), scoped_entry AS (
+        ), entry_totals AS (
          SELECT e.org_id,
             e.membership_id,
-            e.company_id,
-            e.delta
-           FROM acad_1868_check.acad_entitlement_entry e
-             LEFT JOIN membership_base mb ON mb.org_id = e.org_id AND mb.membership_id = e.membership_id
-             LEFT JOIN active_rule ar_1 ON ar_1.org_id = e.org_id AND ar_1.membership_level::text = mb.membership_level::text
-          WHERE e.deleted_at IS NULL AND (e.course_category IS NULL OR (e.course_category = ANY (ar_1.applies_to_categories)))
-        ), entry_totals AS (
-         SELECT s.org_id,
-            s.membership_id,
-            sum(s.delta)::integer AS delta_sum
-           FROM scoped_entry s
-          GROUP BY s.org_id, s.membership_id
+            sum(e.delta)::integer AS delta_sum
+           FROM acad_1868_chk4.acad_entitlement_entry e
+          WHERE e.deleted_at IS NULL
+          GROUP BY e.org_id, e.membership_id
         ), orphan_base AS (
-         SELECT DISTINCT s.org_id,
-            s.membership_id,
-            s.company_id
-           FROM scoped_entry s
-          WHERE NOT (EXISTS ( SELECT 1
+         SELECT DISTINCT e.org_id,
+            e.membership_id,
+            e.company_id
+           FROM acad_1868_chk4.acad_entitlement_entry e
+          WHERE e.deleted_at IS NULL AND NOT (EXISTS ( SELECT 1
                    FROM membership_base b_1
-                  WHERE b_1.org_id = s.org_id AND b_1.membership_id = s.membership_id))
+                  WHERE b_1.org_id = e.org_id AND b_1.membership_id = e.membership_id))
         )
  SELECT b.org_id,
     b.membership_id,
     b.company_id,
     b.membership_level,
-    ar.rule_id,
-    COALESCE(ar.courses_per_term::integer, 0) AS quota,
+    r.rule_id,
+    COALESCE(r.courses_per_term::integer, 0) AS quota,
     COALESCE(- et.delta_sum, 0) AS used,
-    COALESCE(ar.courses_per_term::integer, 0) - COALESCE(- et.delta_sum, 0) AS remaining
+    COALESCE(r.courses_per_term::integer, 0) - COALESCE(- et.delta_sum, 0) AS remaining
    FROM ( SELECT membership_base.org_id,
             membership_base.membership_id,
             membership_base.company_id,
-            membership_base.membership_level
+            membership_base.membership_level,
+            membership_base.term_start
            FROM membership_base
         UNION ALL
          SELECT orphan_base.org_id,
             orphan_base.membership_id,
             orphan_base.company_id,
-            NULL::character varying(64) AS "varchar"
+            NULL::character varying(64) AS "varchar",
+            NULL::date AS date
            FROM orphan_base) b
-     LEFT JOIN active_rule ar ON ar.org_id = b.org_id AND ar.membership_level::text = b.membership_level::text
+     LEFT JOIN LATERAL ( SELECT r_1.id AS rule_id,
+            r_1.courses_per_term
+           FROM acad_1868_chk4.acad_entitlement_rule r_1
+          WHERE r_1.org_id = b.org_id AND r_1.membership_level::text = b.membership_level::text AND r_1.deleted_at IS NULL
+          ORDER BY (
+                CASE
+                    WHEN b.term_start IS NOT NULL AND r_1.effective_from::date <= b.term_start THEN 0
+                    ELSE 1
+                END), (
+                CASE
+                    WHEN r_1.status::text = 'active'::text THEN 0
+                    ELSE 1
+                END), r_1.effective_from DESC, r_1.created_at DESC
+         LIMIT 1) r ON true
      LEFT JOIN entry_totals et ON et.org_id = b.org_id AND et.membership_id = b.membership_id;

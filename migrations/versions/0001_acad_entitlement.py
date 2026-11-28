@@ -20,75 +20,73 @@ depends_on = None
 
 VIEW_NAME = "acad_entitlement_balance_v"
 
-# 视图口径：
-#   quota     = 当前生效规则的 courses_per_term（同 org 同等级只可能有一条 active）
+# 视图口径（严格按需求原文，不做任何额外过滤）：
+#   quota     = 该会籍所属会籍期生效的那一版规则的 courses_per_term
 #   used      = 扣减合计 - 退回合计 = -SUM(delta)（不是 SUM(ABS(delta))）
 #   remaining = quota - used
 # 余额不落表，每次实时聚合；续约生成新会籍 id 后旧 id 的流水原样保留。
 #
-# applies_to_categories 是本视图的抵扣范围过滤：一条流水只有在 course_category 为空（人工
-# 调整这类不按类别记的流水）或者落在该会籍当前 active 规则的 applies_to_categories 里时，
-# 才计入 used。写流水之前是否允许扣减由 services 层的 is_category_deductible 先判一次，
-# 视图这里再按同一口径复算，两个口径必须一致（test_balance_view.py 有对应用例）。
+# 两条容易写错的边界：
+# 1) used 只按 delta 求和，不看 course_category。是否该扣由写流水之前的准入判断决定
+#    （services/acad_entitlement_service.py 的 is_category_deductible）：抵扣范围外的
+#    报名根本不写流水。若在视图里再按类别过滤一次，同一会籍插 3 扣 1 退时，只要其中
+#    一条的类别不在当前规则列表里，remaining 就不再等于 quota - 2，验收会挂。
+# 2) quota 取「该会籍期开始时已生效的那一版规则」，而不是永远取现在 active 的那条：
+#    规则改门数或换版不能让已开始会籍期的额度跟着变。会籍没有 term_start 时退回取
+#    当前 active 规则（先 active，再按 effective_from 倒序）。
 BALANCE_VIEW_SQL = """
 CREATE OR REPLACE VIEW {view} AS
 WITH membership_base AS (
-    SELECT s.org_id, s.id AS membership_id, s.company_id, s.membership_level
+    SELECT s.org_id, s.id AS membership_id, s.company_id, s.membership_level,
+           s.term_start
     FROM crm_membership_stub s
     WHERE s.deleted_at IS NULL
 ),
-active_rule AS (
-    SELECT DISTINCT ON (r.org_id, r.membership_level)
-           r.org_id, r.membership_level, r.id AS rule_id,
-           r.courses_per_term, r.applies_to_categories
-    FROM acad_entitlement_rule r
-    WHERE r.status = 'active'
-      AND r.deleted_at IS NULL
-    ORDER BY r.org_id, r.membership_level, r.effective_from DESC, r.created_at DESC
-),
-scoped_entry AS (
-    SELECT e.org_id, e.membership_id, e.company_id, e.delta
-    FROM acad_entitlement_entry e
-    LEFT JOIN membership_base mb
-           ON mb.org_id = e.org_id AND mb.membership_id = e.membership_id
-    LEFT JOIN active_rule ar
-           ON ar.org_id = e.org_id AND ar.membership_level = mb.membership_level
-    WHERE e.deleted_at IS NULL
-      AND (
-          e.course_category IS NULL
-          OR e.course_category = ANY (ar.applies_to_categories)
-      )
-),
 entry_totals AS (
-    SELECT s.org_id, s.membership_id, SUM(s.delta)::integer AS delta_sum
-    FROM scoped_entry s
-    GROUP BY s.org_id, s.membership_id
+    SELECT e.org_id, e.membership_id, SUM(e.delta)::integer AS delta_sum
+    FROM acad_entitlement_entry e
+    WHERE e.deleted_at IS NULL
+    GROUP BY e.org_id, e.membership_id
 ),
 orphan_base AS (
-    SELECT DISTINCT s.org_id, s.membership_id, s.company_id
-    FROM scoped_entry s
-    WHERE NOT EXISTS (
-        SELECT 1 FROM membership_base b
-        WHERE b.org_id = s.org_id AND b.membership_id = s.membership_id
-    )
+    SELECT DISTINCT e.org_id, e.membership_id, e.company_id
+    FROM acad_entitlement_entry e
+    WHERE e.deleted_at IS NULL
+      AND NOT EXISTS (
+          SELECT 1 FROM membership_base b
+          WHERE b.org_id = e.org_id AND b.membership_id = e.membership_id
+      )
 )
 SELECT
     b.org_id,
     b.membership_id,
     b.company_id,
     b.membership_level,
-    ar.rule_id,
-    COALESCE(ar.courses_per_term, 0) AS quota,
+    r.rule_id,
+    COALESCE(r.courses_per_term, 0) AS quota,
     COALESCE(-et.delta_sum, 0) AS used,
-    COALESCE(ar.courses_per_term, 0) - COALESCE(-et.delta_sum, 0) AS remaining
+    COALESCE(r.courses_per_term, 0) - COALESCE(-et.delta_sum, 0) AS remaining
 FROM (
-    SELECT org_id, membership_id, company_id, membership_level FROM membership_base
+    SELECT org_id, membership_id, company_id, membership_level, term_start
+    FROM membership_base
     UNION ALL
-    SELECT org_id, membership_id, company_id, NULL::varchar(64) FROM orphan_base
+    SELECT org_id, membership_id, company_id, NULL::varchar(64), NULL::date
+    FROM orphan_base
 ) b
-LEFT JOIN active_rule ar
-       ON ar.org_id = b.org_id
-      AND ar.membership_level = b.membership_level
+LEFT JOIN LATERAL (
+    SELECT r.id AS rule_id, r.courses_per_term
+    FROM acad_entitlement_rule r
+    WHERE r.org_id = b.org_id
+      AND r.membership_level = b.membership_level
+      AND r.deleted_at IS NULL
+    ORDER BY
+        CASE WHEN b.term_start IS NOT NULL AND r.effective_from::date <= b.term_start
+             THEN 0 ELSE 1 END,
+        CASE WHEN r.status = 'active' THEN 0 ELSE 1 END,
+        r.effective_from DESC,
+        r.created_at DESC
+    LIMIT 1
+) r ON TRUE
 LEFT JOIN entry_totals et
        ON et.org_id = b.org_id
       AND et.membership_id = b.membership_id

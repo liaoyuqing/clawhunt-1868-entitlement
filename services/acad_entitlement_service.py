@@ -8,8 +8,12 @@
     return False for a duplicate. Use it for client retries.
 
 Balance is never persisted: it always comes from the view
-acad_entitlement_balance_v, where used = -SUM(delta) and applies_to_categories
-scopes which ledger rows are counted.
+acad_entitlement_balance_v, where used = -SUM(delta) over every non-deleted row.
+The view deliberately does NOT filter by course category: whether an enrollment
+may consume the quota is decided here, before a row is written
+(is_category_deductible). Filtering again inside the view would make the balance
+depend on later edits to the rule and would break the invariant
+remaining = quota - (debits - refunds).
 """
 
 from __future__ import annotations

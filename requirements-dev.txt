@@ -1,3 +1,3 @@
 -r requirements.txt
-# 仅本地开发调试用，交付验证不需要
+# Optional local linting; not needed to run the deliverable.
 # ruff==0.6.9

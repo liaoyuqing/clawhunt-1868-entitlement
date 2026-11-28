@@ -1,4 +1,6 @@
-# 运行期 + 测试期依赖（Python 3.11+，PostgreSQL 15/16）
+# Runtime and test dependencies (Python 3.11+, PostgreSQL 15/16).
+# Kept ASCII-only on purpose: pip reads requirements files with the platform
+# default encoding, which is not UTF-8 on every machine.
 SQLAlchemy==2.0.49
 alembic==1.18.4
 psycopg[binary]==3.2.3

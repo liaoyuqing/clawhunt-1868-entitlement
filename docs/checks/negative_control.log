@@ -1,0 +1,16 @@
+== AC1: 3 debits + 1 refund ==
+correct view (used = -SUM(delta)): quota=10 used=2 remaining=8
+assertion remaining == quota - 2 holds: True
+wrong view (used = SUM(ABS(delta))): quota=10 used=4 remaining=6
+control OK: wrong definition gives remaining=6, not 8
+under the wrong view the assertion remaining == quota - 2 is False
+
+== AC2: duplicate idempotency_key ==
+with UNIQUE constraint: duplicate rejected by IntegrityError
+without UNIQUE constraint: duplicate inserted, so AC2 really depends on the constraint and not on application code
+
+== AC3: second active rule for the same org and level ==
+with partial unique index: second active rule rejected by IntegrityError
+without the index: second active rule inserted, so AC3 really depends on the index
+
+negative control failures: 0

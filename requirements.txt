@@ -1,0 +1,5 @@
+# 运行期 + 测试期依赖（Python 3.11+，PostgreSQL 15/16）
+SQLAlchemy==2.0.49
+alembic==1.18.4
+psycopg[binary]==3.2.3
+pytest==9.2.0

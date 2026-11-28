@@ -1,0 +1,155 @@
+# clawhunt-1868-entitlement
+
+会籍权益门数规则与扣减流水表模型（学院 v1 · fee_mode=entitlement 报名扣减）。
+两张表 + 一个余额视图 + 一份 Alembic 迁移，PostgreSQL 15/16 + SQLAlchemy 2 + Alembic。
+
+## 1. 交付内容
+
+| 文件 | 作用 |
+| --- | --- |
+| `models/acad_entitlement.py` | 规则表 `acad_entitlement_rule`、流水表 `acad_entitlement_entry`、余额视图声明 `acad_entitlement_balance_v` |
+| `models/base.py` | 声明式基类 + 统一审计列（`created_at/created_by/updated_at/deleted_at`） |
+| `models/crm_membership_stub.py` | S2-CRM 会籍接口桩（mock），见第 6 节对接点 |
+| `migrations/versions/0001_acad_entitlement.py` | 两表 + 视图 + 索引；`downgrade` 先 `DROP VIEW` 再 `DROP TABLE` |
+| `services/acad_entitlement_service.py` | 流水写入（`raise` / `ON CONFLICT DO NOTHING` 两种口径）与余额读取 |
+| `tests/test_balance_view.py` | 验收 1：3 扣 1 退 → `remaining = quota - 2` |
+| `tests/test_idempotency.py` | 验收 2：重复 `idempotency_key` 插入失败 |
+| `tests/test_active_rule_unique.py` | 验收 3：同 org 同等级第二条 active 规则失败 |
+| `tests/test_renewal_reset.py` | 续约：新会籍新算、旧会籍流水保留 |
+| `scripts/run_checks.py` | 迁移 up/down/up 与 schema 自省，产出 `docs/checks/migration.log` |
+| `scripts/run_tests.py` | 跑 pytest 并把原始输出与退出码写进 `docs/checks/pytest.log` |
+| `scripts/negative_control.py` | 反向对照：把三处关键定义改错，证明三条验收真的会变红 |
+| `docs/checks/*` | 实测日志（pytest / 迁移 / 反向对照 / schema 自省） |
+
+## 2. 依赖与运行环境
+
+**需要**：Python 3.11+（实测 3.11.9）、PostgreSQL 15 或 16（本机实测 15.19；代码按 16 写但不使用 16 独有语法）、
+`SQLAlchemy 2.0.49`、`alembic 1.18.4`、`psycopg[binary] 3.2.3`、`pytest 9.2.0`。
+
+**不需要**：FastAPI 进程、Redis、pgvector、任何外部服务或网络下载；也没有任何第三方 SDK 会向外发数据。
+数据库连接串只从环境变量读取（`ACAD_DATABASE_URL` / `ACAD_TEST_DATABASE_URL`），仓库里只有 `<password>` 占位符。
+
+```bash
+python -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+预期输出：`Successfully installed alembic-1.18.4 psycopg-3.2.3 ... SQLAlchemy-2.0.49 ... pytest-9.2.0`。
+
+### 2.1 迁移
+
+```bash
+export ACAD_DATABASE_URL='postgresql+psycopg://postgres:<password>@127.0.0.1:5432/example_db'
+export ACAD_DB_SCHEMA=acad_1868        # 可选；不设则用默认 search_path（通常 public）
+alembic upgrade head
+alembic downgrade base
+```
+
+`upgrade head` 预期输出（节选）：
+
+```text
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_acad_entitlement
+```
+
+`downgrade base` 之后再查，`acad_entitlement_rule`、`acad_entitlement_entry`、`crm_membership_stub`、
+视图 `acad_entitlement_balance_v` 全部消失（只剩 Alembic 自己的 `alembic_version`）。
+
+## 3. 测试怎么跑
+
+```bash
+export ACAD_TEST_DATABASE_URL='postgresql+psycopg://postgres:<password>@127.0.0.1:5432/example_db'
+export ACAD_TEST_SCHEMA=acad_1868         # 可选；不设则每次随机 acad_test_xxxxxxxxxxxx
+python scripts/run_tests.py               # 等价于 python -m pytest -v tests，并落 docs/checks/pytest.log
+```
+
+测试夹具（`tests/conftest.py`）自己建 schema、跑 `alembic upgrade head`、每个用例前 `TRUNCATE`，
+整个会话结束时 `DROP SCHEMA ... CASCADE`。**只动自己建的那个 schema**；如果目标 schema 已存在会直接断言失败而不是覆盖。
+没设 `ACAD_TEST_DATABASE_URL` 时全部用例 `skip`（不会假绿）。
+
+实测输出：
+
+```text
+collected 25 items
+... 25 passed in 15.46s
+EXIT_CODE=0
+```
+
+## 4. 口径（三处最容易写错的地方）
+
+1. `used = 扣减合计 − 退回合计 = -SUM(delta)`，**不是** `SUM(ABS(delta))`。写成绝对值时 3 扣 1 退会得到 `used=4`、`remaining=6`，
+   正确值是 `used=2`、`remaining=8`（见 `docs/checks/negative_control.log`）。
+2. active 唯一性用**部分唯一索引** `uq_acad_rule_active ON acad_entitlement_rule (org_id, membership_level) WHERE status = 'active'`，
+   这样历史规则可以留多条 `inactive`；全列唯一会把历史规则挡死。
+3. 续约只新增一条会籍（新 `membership_id`），**禁止 `UPDATE membership_id` 去搬历史流水**；视图按 `membership_id` 聚合，
+   新会籍自然从 0 开始，旧会籍余额与流水原样不动。
+
+`quota = 0` 时视图允许 `remaining` 为负（超额扣减由报名服务拦，本单只负责建模与算数）。
+
+## 5. 证据文件
+
+| 文件 | 内容 |
+| --- | --- |
+| `docs/checks/pytest.log` | pytest `-v` 全量输出、Python/平台版本、`EXIT_CODE=0` |
+| `docs/checks/migration.log` | `upgrade head` → `downgrade base` → `upgrade head`，含建出的表/视图/索引与视图定义 |
+| `docs/checks/schema.json` | 同一轮的机器可读自省结果（表、视图、索引、视图列类型） |
+| `docs/checks/negative_control.log` | 三处关键定义改错后的对照结果，证明验收不是空跑 |
+
+`migration.log` 里能看到：
+
+```text
+index uq_acad_rule_active: CREATE UNIQUE INDEX uq_acad_rule_active ... USING btree (org_id, membership_level) WHERE ((status)::text = 'active'::text)
+index acad_entitlement_entry_idempotency_key_key: CREATE UNIQUE INDEX ... USING btree (idempotency_key)
+domain tables left after downgrade: []
+rollback_clean=True
+```
+
+## 6. S2-CRM 对接点（本单用 mock 顶住）
+
+会籍主体属于 S2-CRM（CRM 核心对象），本单只需要「会籍 id → 等级 / 企业」这一层关系，
+所以先用 `crm_membership_stub` 表当接口桩，字段最小化：
+
+```text
+crm_membership_stub(id, org_id, site_id, company_id, membership_level,
+                   term_start, term_end, status, renewed_from_membership_id,
+                   created_at, created_by, updated_at, deleted_at)
+```
+
+**S2-CRM 合入后要做的事只有一件**：把视图 `acad_entitlement_balance_v` 里 `crm_membership_stub` 的引用
+换成 CRM 的会籍表，或干脆在库里建一个同名视图做列映射（`id / org_id / company_id / membership_level / deleted_at` 五列）；
+其余 SQL、模型、迁移与测试都不用改。触发点集中在 `migrations/versions/0001_acad_entitlement.py` 的 `BALANCE_VIEW_SQL` 常量。
+
+会籍续约在 CRM 侧产生新的一行（新 `id`，`renewed_from_membership_id` 指向旧行），本单不写这张表，只读它。
+
+## 7. 表结构要点
+
+`acad_entitlement_rule`
+
+- `membership_level`：会员等级字典值（字符串，字典由 CRM 维护）
+- `courses_per_term`：每个会籍期可用门数，`CHECK 0..50`
+- `applies_to_categories`：`text[]`，默认 `ARRAY['founder_core','master_class']`
+- `effective_from`、`status`（`active` / `inactive`，`CHECK` 约束）
+- 部分唯一索引 `uq_acad_rule_active (org_id, membership_level) WHERE status='active'`
+
+`acad_entitlement_entry`
+
+- `membership_id`、`company_id`、`enrollment_id`、`operator_id`
+- `delta`：`CHECK delta IN (-1, 1)`（-1 扣减 / +1 退回）
+- `reason`：`CHECK reason IN ('enroll','cancel','session_cancelled','manual_adjust')`
+- `note`：`CHECK char_length(note) <= 200`
+- `idempotency_key`：`UNIQUE`，`CHECK char_length(...) <= 128` 且非空串（上限 128）
+
+`acad_entitlement_balance_v`（视图，不落表）
+
+```text
+org_id, membership_id, company_id, membership_level, rule_id, quota, used, remaining
+quota     = 该 org 该等级当前 active 规则的 courses_per_term
+used      = -SUM(delta)   （只算 deleted_at IS NULL 的流水）
+remaining = quota - used
+```
+
+视图以会籍为左表，没有流水的会籍也会出行（`used=0`）；会籍软删除后，其历史流水仍留在表里可审计。
+
+## 8. 测试数据
+
+全部为虚构数据（固定 UUID `1111...1111` 当 org、随机 UUID 当企业/会籍），不含任何真实企业、个人信息或客户名称。
+

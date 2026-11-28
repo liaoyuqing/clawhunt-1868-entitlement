@@ -12,7 +12,7 @@
 | `models/crm_membership_stub.py` | S2-CRM 会籍接口桩（mock），见第 6 节对接点 |
 | `migrations/versions/0001_acad_entitlement.py` | 两表 + 视图 + 索引；`downgrade` 先 `DROP VIEW` 再 `DROP TABLE` |
 | `services/acad_entitlement_service.py` | 流水写入（`raise` / `ON CONFLICT DO NOTHING` 两种口径）与余额读取 |
-| `tests/test_balance_view.py` | 验收 1：3 扣 1 退 → `remaining = quota - 2`；另含空流水、quota=0、多企业、软删除、类别口径、会籍期锁定额度 |
+| `tests/test_balance_view.py` | 验收 1：3 扣 1 退 → `remaining = quota - 2`；另含每次写入后的恒等式、空流水、quota=0、多企业、软删除、写侧类别准入、会籍期锁定额度 |
 | `tests/test_idempotency.py` | 验收 2：重复 `idempotency_key` 插入失败 |
 | `tests/test_active_rule_unique.py` | 验收 3：同 org 同等级第二条 active 规则失败 |
 | `tests/test_renewal_reset.py` | 续约：新会籍新算、旧会籍流水保留 |
@@ -105,8 +105,8 @@ python scripts/run_tests.py               # 等价于 python -m pytest -v tests�
 实测输出：
 
 ```text
-collected 30 items
-... 30 passed in 21.90s
+collected 29 items
+... 29 passed in 21.39s
 EXIT_CODE=0
 ```
 
@@ -118,11 +118,11 @@ EXIT_CODE=0
    这样历史规则可以留多条 `inactive`；全列唯一会把历史规则挡死。
 3. 续约只新增一条会籍（新 `membership_id`），**禁止 `UPDATE membership_id` 去搬历史流水**；视图按 `membership_id` 聚合，
    新会籍自然从 0 开始，旧会籍余额与流水原样不动。
-4. `applies_to_categories` 是**抵扣范围**，但它的判断点在**写流水之前**，不在视图里：
-   `services/acad_entitlement_service.py` 的 `is_category_deductible()` 用会籍当前 effective 规则的类别列表判一次，
-   范围外的报名**根本不写流水**（另行计费）。视图只按 `delta` 求和，**不再按 `course_category` 过滤**——
-   否则同一会籍插 3 扣 1 退、其中一条类别不在规则列表里时，`remaining` 就不等于 `quota - 2`，验收会挂。
-   `course_category` 仍然落在流水上，用于事后审计「这笔扣减算的是哪一类课」；规则改类别只影响之后的写入，不改历史（有用例）。
+4. `applies_to_categories` 是**抵扣范围**，判断点在**写流水之前**，不在视图里：
+   `services/acad_entitlement_service.py` 的 `is_category_deductible()` 按会籍当前规则的类别列表判一次，
+   范围外的报名**根本不写流水**（另行计费）。视图只按 `delta` 求和，不再按课程类别过滤——否则同一会籍
+   插 3 扣 1 退、其中一条类别不在规则列表里时，`remaining` 就不等于 `quota - 2`，验收会挂。
+   规则改类别只影响之后的写入，不改历史（有用例）。
 5. `quota` 取**该会籍期开始时已生效的那一版规则**（`term_start` 之前 effective 的最新一条），不是永远取现在 active 的那条：
    规则改门数或换版不会改已开始会籍期的额度；会籍没有 `term_start` 时退回取当前 active 规则。
 

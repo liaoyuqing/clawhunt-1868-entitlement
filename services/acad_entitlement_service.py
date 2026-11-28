@@ -75,7 +75,6 @@ def record_entry(
     company_id: uuid.UUID | None = None,
     enrollment_id: uuid.UUID | None = None,
     operator_id: uuid.UUID | None = None,
-    course_category: str | None = None,
     note: str | None = None,
     on_conflict: str = "raise",
 ) -> bool:
@@ -90,7 +89,6 @@ def record_entry(
         "company_id": company_id,
         "enrollment_id": enrollment_id,
         "operator_id": operator_id,
-        "course_category": course_category,
         "note": note,
     }
     if on_conflict == "raise":

@@ -1,3 +1,5 @@
+scratch schema: acad_1868_neg7 (created and dropped by this script)
+
 == AC1: 3 debits + 1 refund ==
 correct view (used = -SUM(delta)): quota=10 used=2 remaining=8
 assertion remaining == quota - 2 holds: True
@@ -5,12 +7,10 @@ wrong view (used = SUM(ABS(delta))): quota=10 used=4 remaining=6
 control OK: wrong definition gives remaining=6, not 8
 under the wrong view the assertion remaining == quota - 2 is False
 
-== AC1b: a view that filters by course_category ==
-correct view (sums every non-deleted row): quota=10 used=2 remaining=8
-assertion remaining == quota - 2 holds: True
-view that also filters by applies_to_categories: quota=10 used=1 remaining=9
-control OK: within one ledger the filtered view reports remaining=9, not 8,
-so filtering inside the view would break the invariant remaining == quota - (debits - refunds)
+== AC1b: soft-deleted ledger rows ==
+correct view (ignores deleted_at IS NOT NULL): quota=10 used=1 remaining=9
+view that forgets deleted_at: quota=10 used=2 remaining=8
+control OK: the filter moves used from 1 to 2
 
 == AC2: duplicate idempotency_key ==
 with UNIQUE constraint: duplicate rejected by IntegrityError

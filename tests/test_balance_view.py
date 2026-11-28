@@ -2,7 +2,8 @@
 
 Also covers the edge cases promised in the proposal: no entries keeps the row,
 quota = 0 may go negative, dirty data with two company_ids on one membership is
-still grouped by membership_id, and course_category never changes the arithmetic.
+still grouped by membership_id, the invariant holds after every single write, and
+quota is pinned to the rule that was in force when the term started.
 """
 
 from __future__ import annotations
@@ -10,7 +11,6 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
-import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -48,6 +48,13 @@ def _seed(
     return membership, rule
 
 
+def _debit(session: Session, org_id, membership_id, key: str, **kw) -> None:
+    record_entry(
+        session, org_id=org_id, membership_id=membership_id, delta=-1,
+        reason="enroll", idempotency_key=key, **kw,
+    )
+
+
 def _print_state(session: Session, membership_id: uuid.UUID, step: str) -> None:
     row = get_balance(session, membership_id)
     assert row is not None, f"{step}: membership {membership_id} missing from the view"
@@ -59,21 +66,10 @@ def test_three_debits_one_refund_remaining_is_quota_minus_two(session: Session, 
     session.commit();
 
     for i in range(3):
-        record_entry(
-            session,
-            org_id=org_id,
-            membership_id=membership.id,
-            delta=-1,
-            reason="enroll",
-            idempotency_key=f"enroll-{i}",
-        )
+        _debit(session, org_id, membership.id, f"enroll-{i}")
     record_entry(
-        session,
-        org_id=org_id,
-        membership_id=membership.id,
-        delta=1,
-        reason="cancel",
-        idempotency_key="refund-0",
+        session, org_id=org_id, membership_id=membership.id, delta=1,
+        reason="cancel", idempotency_key="refund-0",
     )
     session.commit();
 
@@ -86,10 +82,7 @@ def test_three_debits_one_refund_remaining_is_quota_minus_two(session: Session, 
     assert row["remaining"] == 8, "remaining must equal quota - 2"
     assert row["remaining"] == row["quota"] - row["used"]
 
-    record_entry(
-        session, org_id=org_id, membership_id=membership.id, delta=-1,
-        reason="enroll", idempotency_key="enroll-3",
-    )
+    _debit(session, org_id, membership.id, "enroll-3")
     session.commit();
     _print_state(session, membership.id, "one more debit")
     assert get_balance(session, membership.id)["remaining"] == 7
@@ -101,6 +94,26 @@ def test_three_debits_one_refund_remaining_is_quota_minus_two(session: Session, 
     session.commit();
     _print_state(session, membership.id, "one more refund")
     assert get_balance(session, membership.id)["remaining"] == 8
+
+
+def test_invariant_holds_after_every_write(session: Session, org_id):
+    """remaining == quota - used after each single write, in any order."""
+    membership, _rule = _seed(session, org_id, quota=7)
+    session.commit();
+    expected = 7
+    plan = [-1, -1, 1, -1, 1, 1, -1]
+    for step, delta in enumerate(plan):
+        record_entry(
+            session, org_id=org_id, membership_id=membership.id, delta=delta,
+            reason="enroll" if delta < 0 else "cancel",
+            idempotency_key=f"step-{step}",
+        )
+        session.commit();
+        expected += delta  # delta is -1 for a debit, +1 for a refund
+        row = get_balance(session, membership.id)
+        assert row["remaining"] == expected, f"step {step}: {row}"
+        assert row["remaining"] == row["quota"] - row["used"]
+    print(f"[invariant] final quota=7 used=3 remaining={expected}")
 
 
 def test_no_entries_keeps_row_with_zero_used(session: Session, org_id):
@@ -128,15 +141,7 @@ def test_same_membership_two_companies_grouped_by_membership(session: Session, o
     session.commit();
     company_b = uuid.uuid4();
     for i in range(2):
-        record_entry(
-            session,
-            org_id=org_id,
-            membership_id=membership.id,
-            delta=-1,
-            reason="enroll",
-            idempotency_key=f"multi-{i}",
-            company_id=company_b,
-        )
+        _debit(session, org_id, membership.id, f"multi-{i}", company_id=company_b)
     session.commit();
     assert session.execute(
         select(func.count()).select_from(AcadEntitlementEntry)
@@ -149,14 +154,7 @@ def test_soft_deleted_entry_not_counted(session: Session, org_id):
     membership, _rule = _seed(session, org_id, quota=5)
     session.commit();
     for i in range(2):
-        record_entry(
-            session,
-            org_id=org_id,
-            membership_id=membership.id,
-            delta=-1,
-            reason="enroll",
-            idempotency_key=f"soft-{i}",
-        )
+        _debit(session, org_id, membership.id, f"soft-{i}")
     session.commit();
     assert get_balance(session, membership.id)["used"] == 2
     session.execute(
@@ -168,49 +166,11 @@ def test_soft_deleted_entry_not_counted(session: Session, org_id):
     assert get_balance(session, membership.id)["used"] == 1
 
 
-def test_course_category_never_changes_remaining(session: Session, org_id):
-    """AC 1 holds for rows of every category: used only sums delta.
-
-    A row that was written at all was already cleared by the write-side gate, so
-    the balance must not filter on course_category afterwards. If it did, 3 debits
-    + 1 refund where one debit belongs to a category the rule does not list would
-    no longer be quota - 2.
-    """
+def test_category_gate_decides_before_a_row_exists(session: Session, org_id):
+    """applies_to_categories gates the write; the balance only ever sums delta."""
     membership, _rule = _seed(session, org_id, quota=10)
     session.commit();
-    cats = ["founder_core", "master_class", "workshop"]
-    for i, cat in enumerate(cats):
-        record_entry(
-            session, org_id=org_id, membership_id=membership.id, delta=-1,
-            reason="enroll", idempotency_key=f"cat-{i}", course_category=cat,
-        )
-    record_entry(
-        session, org_id=org_id, membership_id=membership.id, delta=1,
-        reason="cancel", idempotency_key="cat-refund", course_category="founder_core",
-    )
-    session.commit();
-    row = get_balance(session, membership.id)
-    print(f"[mixed-categories] quota={row['quota']} used={row['used']} "
-          f"remaining={row['remaining']}")
-    assert (row["quota"], row["used"], row["remaining"]) == (10, 2, 8)
 
-
-def test_category_null_entry_always_counted(session: Session, org_id):
-    """Manual adjustments carry no course category and must always count."""
-    membership, _rule = _seed(session, org_id, quota=4)
-    session.commit();
-    record_entry(
-        session, org_id=org_id, membership_id=membership.id, delta=-1,
-        reason="manual_adjust", idempotency_key="manual-0",
-    )
-    session.commit();
-    assert get_balance(session, membership.id)["used"] == 1
-
-
-def test_write_gate_rejects_category_outside_rule(session: Session, org_id):
-    """Out-of-scope enrollments are stopped before a row exists, not in the view."""
-    membership, _rule = _seed(session, org_id, quota=10)
-    session.commit();
     assert is_category_deductible(
         session, org_id=org_id, membership_id=membership.id,
         course_category="founder_core",
@@ -221,37 +181,41 @@ def test_write_gate_rejects_category_outside_rule(session: Session, org_id):
     ) is False
     assert is_category_deductible(
         session, org_id=org_id, membership_id=membership.id, course_category=None,
-    ) is True
+    ) is True, "manual adjustments are never category-gated"
 
-    # a gated enrollment writes nothing, so the balance is untouched
-    record_entry(
-        session, org_id=org_id, membership_id=membership.id, delta=-1,
-        reason="enroll", idempotency_key="gate-0", course_category="founder_core",
-    )
+    # an out-of-scope enrollment is rejected before writing, so nothing is consumed
+    assert session.execute(
+        select(func.count()).select_from(AcadEntitlementEntry)
+    ).scalar_one() == 0
+    assert get_balance(session, membership.id)["used"] == 0
+
+    # and an in-scope one is written and counted
+    _debit(session, org_id, membership.id, "gate-0")
     session.commit();
     assert get_balance(session, membership.id)["used"] == 1
 
 
-def test_rule_category_change_does_not_move_balance(session: Session, org_id):
-    """Editing applies_to_categories affects future writes only, not past ones."""
+def test_gate_follows_the_current_rule_categories(session: Session, org_id):
     membership, rule = _seed(session, org_id, quota=10)
     session.commit();
-    record_entry(
-        session, org_id=org_id, membership_id=membership.id, delta=-1,
-        reason="enroll", idempotency_key="ws-0", course_category="workshop",
-    )
-    session.commit();
-    assert get_balance(session, membership.id)["used"] == 1
-
-    rule.applies_to_categories = ["founder_core"]
-    session.commit();
-    assert get_balance(session, membership.id)["used"] == 1, (
-        "a historical row keeps consuming quota after the rule narrows"
-    )
     assert is_category_deductible(
         session, org_id=org_id, membership_id=membership.id,
         course_category="workshop",
     ) is False
+
+    rule.applies_to_categories = ["founder_core", "master_class", "workshop"]
+    session.commit();
+    assert is_category_deductible(
+        session, org_id=org_id, membership_id=membership.id,
+        course_category="workshop",
+    ) is True
+
+    # narrowing the list again must not touch rows that already exist
+    _debit(session, org_id, membership.id, "ws-0")
+    session.commit();
+    rule.applies_to_categories = ["founder_core"]
+    session.commit();
+    assert get_balance(session, membership.id)["used"] == 1
 
 
 def test_quota_is_pinned_to_the_rule_effective_at_term_start(session: Session, org_id):

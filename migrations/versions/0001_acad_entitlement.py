@@ -27,7 +27,7 @@ VIEW_NAME = "acad_entitlement_balance_v"
 # 余额不落表，每次实时聚合；续约生成新会籍 id 后旧 id 的流水原样保留。
 #
 # 两条容易写错的边界：
-# 1) used 只按 delta 求和，不看 course_category。是否该扣由写流水之前的准入判断决定
+# 1) used 只按 delta 求和。是否该扣由写流水之前的准入判断决定
 #    （services/acad_entitlement_service.py 的 is_category_deductible）：抵扣范围外的
 #    报名根本不写流水。若在视图里再按类别过滤一次，同一会籍插 3 扣 1 退时，只要其中
 #    一条的类别不在当前规则列表里，remaining 就不再等于 quota - 2，验收会挂。
@@ -49,7 +49,8 @@ entry_totals AS (
     GROUP BY e.org_id, e.membership_id
 ),
 orphan_base AS (
-    SELECT DISTINCT e.org_id, e.membership_id, e.company_id
+    SELECT DISTINCT e.org_id, e.membership_id, e.company_id,
+           NULL::varchar(64) AS membership_level, NULL::date AS term_start
     FROM acad_entitlement_entry e
     WHERE e.deleted_at IS NULL
       AND NOT EXISTS (
@@ -175,7 +176,6 @@ def upgrade() -> None:
         sa.Column("delta", sa.SmallInteger(), nullable=False),
         sa.Column("reason", sa.String(32), nullable=False),
         sa.Column("operator_id", postgresql.UUID(as_uuid=True), nullable=True),
-        sa.Column("course_category", sa.Text(), nullable=True),
         sa.Column("note", sa.Text(), nullable=True),
         sa.Column("idempotency_key", sa.Text(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False,

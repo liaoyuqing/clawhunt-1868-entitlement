@@ -106,7 +106,7 @@ python scripts/run_tests.py               # 等价于 python -m pytest -v tests�
 
 ```text
 collected 30 items
-... 30 passed in 21.13s
+... 30 passed in 21.90s
 EXIT_CODE=0
 ```
 

@@ -27,9 +27,9 @@ INFO  [alembic.runtime.migration] Running upgrade  -> 0001_acad_entitlement, 会
 REUPGRADE_EXIT=0
 step 5: pytest -v tests
 ============================= test session starts =============================
-platform win32 -- Python 3.11.9, pytest-9.2.0, pluggy-1.7.0 -- E:\AI接单\Clawhunt\delivery\work\1868\clean\.\.venv\Scripts\python.exe
+platform win32 -- Python 3.11.9, pytest-9.2.0, pluggy-1.7.0 -- <repo root>\.\.venv\Scripts\python.exe
 cachedir: .pytest_cache
-rootdir: E:\AI接单\Clawhunt\delivery\work\1868\clean
+rootdir: <repo root>
 configfile: pytest.ini
 collecting ... collected 25 items
 

@@ -40,18 +40,37 @@ pip install -r requirements.txt
 
 预期输出：`Successfully installed alembic-1.18.4 psycopg-3.2.3 ... SQLAlchemy-2.0.49 ... pytest-9.2.0`。
 
-### 2.0 没有现成 PostgreSQL 时：一条命令起一个
+### 2.0 最小可跑路径：两条命令
+
+机器上有 Docker 的话，**不需要预先准备数据库、不需要设任何 DSN**：
 
 ```bash
-export POSTGRES_PASSWORD='<password>'        # 自己定，只在环境变量里
-docker compose up -d                          # postgres:16-alpine，端口 5433，数据在内存里
-export ACAD_DATABASE_URL="postgresql+psycopg://postgres:<password>@127.0.0.1:5433/example_db"
-bash scripts/verify.sh                        # 迁移 + 测试 + 反向对照，一条命令跑完
-docker compose down -v                        # 拆掉，什么都不留
+pip install -r requirements.txt
+bash scripts/verify.sh          # 最后一行是 VERIFY_OK，退出码 0
 ```
 
-`scripts/verify.sh` 正常结束时最后一行是 `VERIFY_OK`，退出码 0；任何一步失败就是 `VERIFY_FAILED` 且退出码 1。
-不想用 Docker 时，把 `ACAD_DATABASE_URL` 指向任意一个 PostgreSQL 15/16 实例即可，下面两步与 `verify.sh` 等价。
+`verify.sh` 会自己检测环境：`ACAD_DATABASE_URL` 没设就用 `docker-compose.yml` 起一个
+`postgres:16-alpine`（端口 5433，数据放 tmpfs），等它就绪，跑完 `docker compose down -v` 拆掉，
+库里一个对象都不留。全程只在你指定的 schema 里建对象（默认随机名，以 `acad_` 开头）。
+
+已经有 PostgreSQL 15/16 的话，跳过 Docker：
+
+```bash
+export ACAD_DATABASE_URL='postgresql+psycopg://postgres:<password>@127.0.0.1:5432/example_db'
+bash scripts/verify.sh
+```
+
+两种走法跑的是同一套脚本（迁移 → 自省 → pytest → 反向对照），区别只在数据库从哪来。
+`verify.sh` 正常结束时最后一行是 `VERIFY_OK`、退出码 0；任何一步失败就是 `VERIFY_FAILED`、退出码 1。
+日志落在 `docs/checks/verify.log`，最后一步会把本机绝对路径和连接串替换成占位符再写盘，
+所以这份日志可以直接提交，不含任何环境信息。
+
+真要手跑每一步，见 2.1 与第 3 节，与 `verify.sh` 完全等价。
+
+**为什么没有 SQLite 模式**：三条验收里有两条依赖 PostgreSQL 专属能力——部分唯一索引
+`... WHERE status = 'active'` 和 `text[]` 数组，视图还用到了 `LATERAL`。SQLite 上既建不出
+部分唯一索引也建不出同样的视图，硬做一个「SQLite 模式」等于换一套语义去跑，测过了也不代表
+交付物能跑。所以这里给的是一个**真 PostgreSQL**（Docker 一条命令或现成实例），而不是降级模拟。
 
 ### 2.1 迁移
 

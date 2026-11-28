@@ -6,7 +6,8 @@ Usage:
 
 The log keeps the raw pytest output plus the exact exit code, so every number in
 the delivery text can be read back from a file instead of being typed by hand.
-Local absolute paths are replaced with placeholders before the log is written.
+Host paths and any connection string are replaced with placeholders before the
+log is written, so the file can be committed as-is.
 """
 
 from __future__ import annotations
@@ -23,12 +24,23 @@ ROOT = Path(__file__).resolve().parents[1]
 CHECKS = ROOT / 'docs' / 'checks'
 LOG = CHECKS / 'pytest.log'
 
+# scheme://user:secret@host/db  ->  <dsn>
+DSN_RE = re.compile(r"[a-z0-9+]+://[^\s'\"]+:[^\s'\"@]+@[^\s'\"]+")
+# Windows drive paths, with the user home collapsed first
+HOME_RE = re.compile(r"[A-Za-z]:\\Users\\[^\s]+")
+PATH_RE = re.compile(r"[A-Za-z]:\\[^\s:]+")
+POSIX_PATH_RE = re.compile(r"/home/[^\s:]+")
+
 
 def scrub(text: str) -> str:
+    """Remove host paths and any connection string before this log is committed."""
     text = text.replace(str(ROOT), '<repo root>')
     text = text.replace(str(Path(sys.executable)), 'python')
     text = text.replace(str(Path(sys.executable).parent), '<python env>')
-    text = re.sub(r'[A-Za-z]:\\\\Users\\\\[^\\\\\s]+', '<home>', text)
+    text = DSN_RE.sub('<dsn>', text)
+    text = HOME_RE.sub('<home>', text)
+    text = PATH_RE.sub('<local path>', text)
+    text = POSIX_PATH_RE.sub('<local path>', text)
     return text
 
 

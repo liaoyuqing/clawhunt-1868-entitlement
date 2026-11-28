@@ -13,16 +13,16 @@ INFO  [alembic.runtime.migration] Running upgrade  -> 0001_acad_entitlement, 会
 tables: acad_entitlement_entry, acad_entitlement_rule, alembic_version, crm_membership_stub
 views: acad_entitlement_balance_v
 view columns: org_id:uuid, membership_id:uuid, company_id:uuid, membership_level:character varying, rule_id:uuid, quota:integer, used:integer, remaining:integer
-index acad_entitlement_entry_idempotency_key_key: CREATE UNIQUE INDEX acad_entitlement_entry_idempotency_key_key ON acad_1868_chk4.acad_entitlement_entry USING btree (idempotency_key)
-index alembic_version_pkc: CREATE UNIQUE INDEX alembic_version_pkc ON acad_1868_chk4.alembic_version USING btree (version_num)
-index ix_acad_entitlement_entry_membership_id: CREATE INDEX ix_acad_entitlement_entry_membership_id ON acad_1868_chk4.acad_entitlement_entry USING btree (membership_id)
-index ix_acad_entitlement_entry_org_created_at: CREATE INDEX ix_acad_entitlement_entry_org_created_at ON acad_1868_chk4.acad_entitlement_entry USING btree (org_id, created_at)
-index ix_acad_entitlement_rule_org_level: CREATE INDEX ix_acad_entitlement_rule_org_level ON acad_1868_chk4.acad_entitlement_rule USING btree (org_id, membership_level)
-index ix_crm_membership_stub_org_company: CREATE INDEX ix_crm_membership_stub_org_company ON acad_1868_chk4.crm_membership_stub USING btree (org_id, company_id)
-index pk_acad_entitlement_entry: CREATE UNIQUE INDEX pk_acad_entitlement_entry ON acad_1868_chk4.acad_entitlement_entry USING btree (id)
-index pk_acad_entitlement_rule: CREATE UNIQUE INDEX pk_acad_entitlement_rule ON acad_1868_chk4.acad_entitlement_rule USING btree (id)
-index pk_crm_membership_stub: CREATE UNIQUE INDEX pk_crm_membership_stub ON acad_1868_chk4.crm_membership_stub USING btree (id)
-index uq_acad_rule_active: CREATE UNIQUE INDEX uq_acad_rule_active ON acad_1868_chk4.acad_entitlement_rule USING btree (org_id, membership_level) WHERE ((status)::text = 'active'::text)
+index acad_entitlement_entry_idempotency_key_key: CREATE UNIQUE INDEX acad_entitlement_entry_idempotency_key_key ON acad_1868_chk6.acad_entitlement_entry USING btree (idempotency_key)
+index alembic_version_pkc: CREATE UNIQUE INDEX alembic_version_pkc ON acad_1868_chk6.alembic_version USING btree (version_num)
+index ix_acad_entitlement_entry_membership_id: CREATE INDEX ix_acad_entitlement_entry_membership_id ON acad_1868_chk6.acad_entitlement_entry USING btree (membership_id)
+index ix_acad_entitlement_entry_org_created_at: CREATE INDEX ix_acad_entitlement_entry_org_created_at ON acad_1868_chk6.acad_entitlement_entry USING btree (org_id, created_at)
+index ix_acad_entitlement_rule_org_level: CREATE INDEX ix_acad_entitlement_rule_org_level ON acad_1868_chk6.acad_entitlement_rule USING btree (org_id, membership_level)
+index ix_crm_membership_stub_org_company: CREATE INDEX ix_crm_membership_stub_org_company ON acad_1868_chk6.crm_membership_stub USING btree (org_id, company_id)
+index pk_acad_entitlement_entry: CREATE UNIQUE INDEX pk_acad_entitlement_entry ON acad_1868_chk6.acad_entitlement_entry USING btree (id)
+index pk_acad_entitlement_rule: CREATE UNIQUE INDEX pk_acad_entitlement_rule ON acad_1868_chk6.acad_entitlement_rule USING btree (id)
+index pk_crm_membership_stub: CREATE UNIQUE INDEX pk_crm_membership_stub ON acad_1868_chk6.crm_membership_stub USING btree (id)
+index uq_acad_rule_active: CREATE UNIQUE INDEX uq_acad_rule_active ON acad_1868_chk6.acad_entitlement_rule USING btree (org_id, membership_level) WHERE ((status)::text = 'active'::text)
 
 == alembic downgrade base (rollback proof) ==
 tables left: 1 -> ['alembic_version']
@@ -41,20 +41,20 @@ WITH membership_base AS (
             s.company_id,
             s.membership_level,
             s.term_start
-           FROM acad_1868_chk4.crm_membership_stub s
+           FROM acad_1868_chk6.crm_membership_stub s
           WHERE s.deleted_at IS NULL
         ), entry_totals AS (
          SELECT e.org_id,
             e.membership_id,
             sum(e.delta)::integer AS delta_sum
-           FROM acad_1868_chk4.acad_entitlement_entry e
+           FROM acad_1868_chk6.acad_entitlement_entry e
           WHERE e.deleted_at IS NULL
           GROUP BY e.org_id, e.membership_id
         ), orphan_base AS (
          SELECT DISTINCT e.org_id,
             e.membership_id,
             e.company_id
-           FROM acad_1868_chk4.acad_entitlement_entry e
+           FROM acad_1868_chk6.acad_entitlement_entry e
           WHERE e.deleted_at IS NULL AND NOT (EXISTS ( SELECT 1
                    FROM membership_base b_1
                   WHERE b_1.org_id = e.org_id AND b_1.membership_id = e.membership_id))
@@ -82,7 +82,7 @@ WITH membership_base AS (
            FROM orphan_base) b
      LEFT JOIN LATERAL ( SELECT r_1.id AS rule_id,
             r_1.courses_per_term
-           FROM acad_1868_chk4.acad_entitlement_rule r_1
+           FROM acad_1868_chk6.acad_entitlement_rule r_1
           WHERE r_1.org_id = b.org_id AND r_1.membership_level::text = b.membership_level::text AND r_1.deleted_at IS NULL
           ORDER BY (
                 CASE
@@ -98,9 +98,9 @@ WITH membership_base AS (
 
 == 2/5 pytest -v tests ==
 ============================= test session starts =============================
-platform win32 -- Python 3.11.9, pytest-9.2.0, pluggy-1.7.0 -- <home>\.venvs\hf-bgm\Scripts\python.exe
+platform win32 -- Python 3.11.9, pytest-9.2.0, pluggy-1.7.0 -- python
 cachedir: .pytest_cache
-rootdir: <local path>
+rootdir: <repo root>
 configfile: pytest.ini
 plugins: asyncio-1.5.0, cov-7.1.0, anyio-4.15.1, hydra-core-1.3.2, typeguard-4.5.2
 asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
@@ -137,7 +137,7 @@ tests/test_renewal_reset.py::test_rule_quota_change_reflects_live_but_entries_un
 tests/test_renewal_reset.py::test_rule_inactive_falls_back_to_previous_active PASSED [ 96%]
 tests/test_renewal_reset.py::test_membership_deleted_but_entries_kept PASSED [100%]
 
-============================= 30 passed in 20.59s =============================
+============================= 30 passed in 21.90s =============================
 
 EXIT_CODE=0
 log written to docs/checks/pytest.log
@@ -179,7 +179,8 @@ without the index: second active rule inserted, so AC3 really depends on the ind
 
 negative control failures: 0
 
-== 4/5 scrub local absolute paths out of the log ==
+== 4/5 scrub local absolute paths and any DSN out of the log ==
+scrubbed 2 line(s) in verify.log
 
 == 5/5 summary ==
 VERIFY_OK

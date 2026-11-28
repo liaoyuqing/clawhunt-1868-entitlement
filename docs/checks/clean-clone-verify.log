@@ -1,5 +1,5 @@
 source: https://github.com/liaoyuqing/clawhunt-1868-entitlement
-commit: c3b4c349d67eaf601d583027338faf906c165930
+commit: 8bcacd260f95e3951b0e270dc5381f7a48bc9dbf
 copy: every blob of that commit downloaded through the GitHub REST API into a fresh directory
        (plain git clone over HTTPS kept getting its connection reset in this sandbox;
         the file set below is byte-for-byte the committed tree)
@@ -57,7 +57,7 @@ tests/test_active_rule_unique.py::test_concurrent_active_insert_one_wins PASSED 
 tests/test_balance_view.py::test_three_debits_one_refund_remaining_is_quota_minus_two PASSED [ 31%]
 tests/test_balance_view.py::test_invariant_holds_after_every_write PASSED [ 34%]
 tests/test_balance_view.py::test_no_entries_keeps_row_with_zero_used PASSED [ 37%]
-tests/test_balance_view.py::test_zero_quota_allows_negative_remaining PASSED [ 41%]
+tests/test_balance_view.py::test_quota_floor_refuses_a_debit_beyond_the_quota PASSED [ 41%]
 tests/test_balance_view.py::test_same_membership_two_companies_grouped_by_membership PASSED [ 44%]
 tests/test_balance_view.py::test_soft_deleted_entry_not_counted PASSED   [ 48%]
 tests/test_balance_view.py::test_category_gate_decides_before_a_row_exists PASSED [ 51%]
@@ -76,7 +76,7 @@ tests/test_renewal_reset.py::test_rule_quota_change_reflects_live_but_entries_un
 tests/test_renewal_reset.py::test_rule_inactive_falls_back_to_previous_active PASSED [ 96%]
 tests/test_renewal_reset.py::test_membership_deleted_but_entries_kept PASSED [100%]
 
-============================= 29 passed in 21.10s =============================
+============================= 29 passed in 25.01s =============================
 PYTEST_EXIT=0
 
 step 6: negative control

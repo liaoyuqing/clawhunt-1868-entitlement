@@ -1,5 +1,5 @@
 source: https://github.com/liaoyuqing/clawhunt-1868-entitlement
-commit: 8bcacd260f95e3951b0e270dc5381f7a48bc9dbf
+commit: 72a949acf5dc25e27de2e4a9385ca5aefd0a198d
 copy: every blob of that commit downloaded through the GitHub REST API into a fresh directory
        (plain git clone over HTTPS kept getting its connection reset in this sandbox;
         the file set below is byte-for-byte the committed tree)
@@ -76,7 +76,7 @@ tests/test_renewal_reset.py::test_rule_quota_change_reflects_live_but_entries_un
 tests/test_renewal_reset.py::test_rule_inactive_falls_back_to_previous_active PASSED [ 96%]
 tests/test_renewal_reset.py::test_membership_deleted_but_entries_kept PASSED [100%]
 
-============================= 29 passed in 25.01s =============================
+============================= 29 passed in 25.95s =============================
 PYTEST_EXIT=0
 
 step 6: negative control

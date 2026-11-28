@@ -63,10 +63,10 @@ SELECT
     b.membership_id,
     b.company_id,
     b.membership_level,
-    r.rule_id,
-    COALESCE(r.courses_per_term, 0) AS quota,
+    rule_row.id AS rule_id,
+    COALESCE(rule_row.courses_per_term, 0) AS quota,
     COALESCE(-et.delta_sum, 0) AS used,
-    COALESCE(r.courses_per_term, 0) - COALESCE(-et.delta_sum, 0) AS remaining
+    COALESCE(rule_row.courses_per_term, 0) - COALESCE(-et.delta_sum, 0) AS remaining
 FROM (
     SELECT org_id, membership_id, company_id, membership_level, term_start
     FROM membership_base
@@ -75,19 +75,19 @@ FROM (
     FROM orphan_base
 ) b
 LEFT JOIN LATERAL (
-    SELECT r.id AS rule_id, r.courses_per_term
-    FROM acad_entitlement_rule r
-    WHERE r.org_id = b.org_id
-      AND r.membership_level = b.membership_level
-      AND r.deleted_at IS NULL
+    SELECT ar.id, ar.courses_per_term
+    FROM acad_entitlement_rule ar
+    WHERE ar.org_id = b.org_id
+      AND ar.membership_level = b.membership_level
+      AND ar.deleted_at IS NULL
     ORDER BY
-        CASE WHEN b.term_start IS NOT NULL AND r.effective_from::date <= b.term_start
+        CASE WHEN b.term_start IS NOT NULL AND ar.effective_from::date <= b.term_start
              THEN 0 ELSE 1 END,
-        CASE WHEN r.status = 'active' THEN 0 ELSE 1 END,
-        r.effective_from DESC,
-        r.created_at DESC
+        CASE WHEN ar.status = 'active' THEN 0 ELSE 1 END,
+        ar.effective_from DESC,
+        ar.created_at DESC
     LIMIT 1
-) r ON TRUE
+) rule_row ON TRUE
 LEFT JOIN entry_totals et
        ON et.org_id = b.org_id
       AND et.membership_id = b.membership_id

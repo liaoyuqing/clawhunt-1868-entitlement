@@ -86,6 +86,29 @@ def is_category_deductible(
     return found is not None
 
 
+def lock_membership(
+    session: Session, *, org_id: uuid.UUID, membership_id: uuid.UUID
+) -> None:
+    """Take a row lock on the membership before a quota-bearing write.
+
+    Two concurrent enrollments would otherwise read the same balance, both see
+    room, and both write a debit, so the quota could be over-drawn even though
+    each check passed on its own. SELECT ... FOR UPDATE on the CRM membership
+    row serialises them: the second writer waits (or, under a short statement
+    timeout, fails) instead of double-spending. A missing row locks nothing,
+    which is safe here because a membership that does not exist cannot have a
+    quota to exceed.
+    """
+    session.execute(
+        text(
+            "SELECT 1 FROM crm_membership_stub "
+            "WHERE org_id = :org AND id = :membership AND deleted_at IS NULL "
+            "FOR UPDATE"
+        ),
+        {"org": org_id, "membership": membership_id},
+    )
+
+
 def record_entry(
     session: Session,
     *,
@@ -109,6 +132,7 @@ def record_entry(
     data repair / import tooling that has to record a historical over-draw.
     """
     if enforce_quota and delta < 0:
+        lock_membership(session, org_id=org_id, membership_id=membership_id)
         current = get_balance(session, membership_id)
         quota = int(current["quota"]) if current is not None else 0
         used = int(current["used"]) if current is not None else 0

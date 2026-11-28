@@ -54,10 +54,10 @@ WITH membership_base AS (
     b.membership_id,
     b.company_id,
     b.membership_level,
-    r.rule_id,
-    COALESCE(r.courses_per_term::integer, 0) AS quota,
+    rule_row.id AS rule_id,
+    COALESCE(rule_row.courses_per_term::integer, 0) AS quota,
     COALESCE(- et.delta_sum, 0) AS used,
-    COALESCE(r.courses_per_term::integer, 0) - COALESCE(- et.delta_sum, 0) AS remaining
+    COALESCE(rule_row.courses_per_term::integer, 0) - COALESCE(- et.delta_sum, 0) AS remaining
    FROM ( SELECT membership_base.org_id,
             membership_base.membership_id,
             membership_base.company_id,
@@ -71,18 +71,18 @@ WITH membership_base AS (
             NULL::character varying(64) AS "varchar",
             NULL::date AS date
            FROM orphan_base) b
-     LEFT JOIN LATERAL ( SELECT r_1.id AS rule_id,
-            r_1.courses_per_term
-           FROM acad_1868_check.acad_entitlement_rule r_1
-          WHERE r_1.org_id = b.org_id AND r_1.membership_level::text = b.membership_level::text AND r_1.deleted_at IS NULL
+     LEFT JOIN LATERAL ( SELECT ar.id,
+            ar.courses_per_term
+           FROM acad_1868_check.acad_entitlement_rule ar
+          WHERE ar.org_id = b.org_id AND ar.membership_level::text = b.membership_level::text AND ar.deleted_at IS NULL
           ORDER BY (
                 CASE
-                    WHEN b.term_start IS NOT NULL AND r_1.effective_from::date <= b.term_start THEN 0
+                    WHEN b.term_start IS NOT NULL AND ar.effective_from::date <= b.term_start THEN 0
                     ELSE 1
                 END), (
                 CASE
-                    WHEN r_1.status::text = 'active'::text THEN 0
+                    WHEN ar.status::text = 'active'::text THEN 0
                     ELSE 1
-                END), r_1.effective_from DESC, r_1.created_at DESC
-         LIMIT 1) r ON true
+                END), ar.effective_from DESC, ar.created_at DESC
+         LIMIT 1) rule_row ON true
      LEFT JOIN entry_totals et ON et.org_id = b.org_id AND et.membership_id = b.membership_id;

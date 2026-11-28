@@ -48,12 +48,14 @@ def main() -> int:
     CHECKS.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
     env.setdefault('PYTHONIOENCODING', 'utf-8')
-    cmd = [sys.executable, '-m', 'pytest', '-v', '--tb=short', 'tests']
+    # -s keeps the tests' own print() output in the log, so the numbers quoted in
+    # the delivery notes can be checked directly against this file.
+    cmd = [sys.executable, '-m', 'pytest', '-v', '--tb=short', '-s', 'tests']
     started = datetime.now(timezone.utc).isoformat(timespec='seconds')
     proc = subprocess.run(cmd, cwd=str(ROOT), env=env, capture_output=True, text=True,
                           encoding='utf-8', errors='replace')
     lines = [
-        'command: python -m pytest -v --tb=short tests',
+        'command: python -m pytest -v --tb=short -s tests',
         'cwd: <repo root>',
         'started (UTC): ' + started,
         'python: ' + platform.python_version() + ' on ' + platform.platform(),

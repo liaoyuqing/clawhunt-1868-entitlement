@@ -12,7 +12,7 @@
 | `models/crm_membership_stub.py` | S2-CRM 会籍接口桩（mock），见第 6 节对接点 |
 | `migrations/versions/0001_acad_entitlement.py` | 两表 + 视图 + 索引；`downgrade` 先 `DROP VIEW` 再 `DROP TABLE` |
 | `services/acad_entitlement_service.py` | 流水写入（`raise` / `ON CONFLICT DO NOTHING` 两种口径）与余额读取 |
-| `tests/test_balance_view.py` | 验收 1：3 扣 1 退 → `remaining = quota - 2`；另含每次写入后的恒等式、空流水、quota=0、多企业、软删除、写侧类别准入、会籍期锁定额度 |
+| `tests/test_balance_view.py` | 验收 1：3 扣 1 退 → `remaining = quota - 2`；另含每次写入后的恒等式、空流水、quota=0 的写侧下限、多企业、软删除、写侧类别准入、会籍期锁定额度 |
 | `tests/test_idempotency.py` | 验收 2：重复 `idempotency_key` 插入失败 |
 | `tests/test_active_rule_unique.py` | 验收 3：同 org 同等级第二条 active 规则失败 |
 | `tests/test_renewal_reset.py` | 续约：新会籍新算、旧会籍流水保留 |
@@ -106,7 +106,7 @@ python scripts/run_tests.py               # 等价于 python -m pytest -v tests�
 
 ```text
 collected 29 items
-... 29 passed in 21.39s
+... 29 passed in 25.26s
 EXIT_CODE=0
 ```
 
@@ -126,7 +126,10 @@ EXIT_CODE=0
 5. `quota` 取**该会籍期开始时已生效的那一版规则**（`term_start` 之前 effective 的最新一条），不是永远取现在 active 的那条：
    规则改门数或换版不会改已开始会籍期的额度；会籍没有 `term_start` 时退回取当前 active 规则。
 
-`quota = 0` 时视图允许 `remaining` 为负（超额扣减由报名服务拦，本单只负责建模与算数）。
+`remaining` 不会小于 0：写流水前 `record_entry()` 先读一次余额，扣到负数就直接抛
+`QuotaExceededError` 且一行都不写（有用例 `test_quota_floor_refuses_a_debit_beyond_the_quota`）。
+只有显式传 `enforce_quota=False` 的导入/数据修复路径才允许记一笔历史超额，视图本身照实算，
+不做静默截断——把业务规则藏在 SQL 里等于把「为什么这里少了 1」变成不可查。
 
 ## 5. 证据文件
 

@@ -1,6 +1,13 @@
 """Ledger writes and balance reads for membership entitlement quotas.
 
-"Two write modes, chosen by the caller:
+Write side, two independent guards:
+  * quota floor -- a debit that would push remaining below zero is refused
+    (QuotaExceededError) before any row exists, so the ledger cannot be
+    over-drawn through this service;
+  * category gate -- is_category_deductible() decides whether an enrollment in
+    that course category is covered by the membership at all.
+
+Two write modes, chosen by the caller:
   * on_conflict="raise" (default): plain INSERT; a repeated idempotency_key is
     rejected by the unique constraint. Use it when one enrollment request must
     never produce two ledger rows.
@@ -9,7 +16,9 @@
 
 Balance is never persisted: it always comes from the view
 acad_entitlement_balance_v, where used = -SUM(delta) over every non-deleted row.
-The view deliberately does NOT filter by course category: whether an enrollment
+The view reports raw arithmetic on purpose (it is a ledger projection); keeping
+remaining >= 0 is the write path's job, done here. The view also does NOT filter
+by course category: whether an enrollment
 may consume the quota is decided here, before a row is written
 (is_category_deductible). Filtering again inside the view would make the balance
 depend on later edits to the rule and would break the invariant
@@ -26,6 +35,20 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from models.acad_entitlement import AcadEntitlementEntry, acad_entitlement_balance_v
+
+
+class QuotaExceededError(ValueError):
+    """A debit would take the membership below zero remaining courses."""
+
+    def __init__(self, membership_id: uuid.UUID, quota: int, used: int, delta: int):
+        self.membership_id = membership_id
+        self.quota = quota
+        self.used = used
+        self.delta = delta
+        super().__init__(
+            f"membership {membership_id}: quota={quota} used={used} "
+            f"cannot absorb delta={delta} (remaining would be {quota - used + delta})"
+        )
 
 
 def is_category_deductible(
@@ -77,8 +100,21 @@ def record_entry(
     operator_id: uuid.UUID | None = None,
     note: str | None = None,
     on_conflict: str = "raise",
+    enforce_quota: bool = True,
 ) -> bool:
-    """Write one ledger row; return whether a row was actually added."""
+    """Write one ledger row; return whether a row was actually added.
+
+    A debit (negative delta) that would push remaining below zero raises
+    QuotaExceededError and writes nothing. Pass enforce_quota=False only for
+    data repair / import tooling that has to record a historical over-draw.
+    """
+    if enforce_quota and delta < 0:
+        current = get_balance(session, membership_id)
+        quota = int(current["quota"]) if current is not None else 0
+        used = int(current["used"]) if current is not None else 0
+        if quota - used + delta < 0:
+            raise QuotaExceededError(membership_id, quota, used, delta)
+
     values: dict[str, Any] = {
         "org_id": org_id,
         "membership_id": membership_id,

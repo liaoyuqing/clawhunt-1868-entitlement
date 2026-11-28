@@ -9,16 +9,20 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
-from models.acad_entitlement import AcadEntitlementEntry
+from models.acad_entitlement import AcadEntitlementEntry, AcadEntitlementRule
 from models.crm_membership_stub import CrmMembershipStub
 from services.acad_entitlement_service import record_entry
 
 
-def _membership(session: Session, org_id) -> uuid.UUID:
+def _membership(session: Session, org_id, quota: int = 50) -> uuid.UUID:
+    """A membership with a generous quota, so the quota floor never interferes."""
     m = CrmMembershipStub(
         id=uuid.uuid4(), org_id=org_id, company_id=uuid.uuid4(), membership_level="gold"
     )
-    session.add(m)
+    rule = AcadEntitlementRule(
+        org_id=org_id, membership_level="gold", courses_per_term=quota
+    )
+    session.add_all([m, rule])
     session.flush()
     return m.id
 

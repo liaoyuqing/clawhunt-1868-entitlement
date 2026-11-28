@@ -1,7 +1,7 @@
 """AC 1: three debits plus one refund on one membership -> remaining = quota - 2.
 
 Also covers the edge cases promised in the proposal: no entries keeps the row,
-quota = 0 may go negative, dirty data with two company_ids on one membership is
+quota = 0 refuses an extra debit at the write path, dirty data with two company_ids on one membership is
 still grouped by membership_id, the invariant holds after every single write, and
 quota is pinned to the rule that was in force when the term started.
 """
@@ -11,12 +11,14 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
+import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from models.acad_entitlement import AcadEntitlementEntry, AcadEntitlementRule
 from models.crm_membership_stub import CrmMembershipStub
 from services.acad_entitlement_service import (
+    QuotaExceededError,
     get_balance,
     is_category_deductible,
     record_entry,
@@ -124,12 +126,26 @@ def test_no_entries_keeps_row_with_zero_used(session: Session, org_id):
     assert (row["quota"], row["used"], row["remaining"]) == (6, 0, 6)
 
 
-def test_zero_quota_allows_negative_remaining(session: Session, org_id):
+def test_quota_floor_refuses_a_debit_beyond_the_quota(session: Session, org_id):
+    """quota=0: the view can express a negative remaining, but no write reaches it."""
     membership, _rule = _seed(session, org_id, quota=0)
     session.commit();
+    with pytest.raises(QuotaExceededError) as exc:
+        record_entry(
+            session, org_id=org_id, membership_id=membership.id, delta=-1,
+            reason="manual_adjust", idempotency_key="adjust-0",
+        )
+    assert "remaining would be -1" in str(exc.value)
+    session.rollback()
+    assert session.execute(
+        select(func.count()).select_from(AcadEntitlementEntry)
+    ).scalar_one() == 0
+    assert get_balance(session, membership.id)["remaining"] == 0
+
+    # a repair/import path may still record a historical over-draw explicitly
     record_entry(
         session, org_id=org_id, membership_id=membership.id, delta=-1,
-        reason="manual_adjust", idempotency_key="adjust-0",
+        reason="manual_adjust", idempotency_key="adjust-1", enforce_quota=False,
     )
     session.commit();
     row = get_balance(session, membership.id)
